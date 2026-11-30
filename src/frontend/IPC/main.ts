@@ -20,8 +20,6 @@ export async function requestMain<ID extends Main, R = Awaited<MainReturnPayload
     const listenerId = id + uid(5)
     currentlyAwaiting.push(listenerId)
 
-    sendMain(id, value, listenerId)
-
     // LISTENER
     let timeout: NodeJS.Timeout | null = null
     let settled = false
@@ -33,7 +31,7 @@ export async function requestMain<ID extends Main, R = Awaited<MainReturnPayload
         if (waitIndex > -1) currentlyAwaiting.splice(waitIndex, 1)
     }
 
-    const returnData: R | undefined = await new Promise((resolve) => {
+    const returnData: R | undefined = await new Promise((resolve, reject) => {
         timeout = setTimeout(() => {
             if (settled) return
             settled = true
@@ -43,18 +41,25 @@ export async function requestMain<ID extends Main, R = Awaited<MainReturnPayload
             resolve(undefined)
         }, waitingTimeout)
 
-        window.api.receive(
-            MAIN,
-            (msg: MainReceiveValue, listenId: string) => {
-                if (settled) return
-                if (msg.channel !== id || listenId !== listenerId) return
+        try {
+            window.api.receive(
+                MAIN,
+                (msg: MainReceiveValue, listenId: string) => {
+                    if (settled) return
+                    if (msg.channel !== id || listenId !== listenerId) return
 
-                settled = true
-                cleanup()
-                resolve(msg.data as R)
-            },
-            listenerId
-        )
+                    settled = true
+                    cleanup()
+                    resolve(msg.data as R)
+                },
+                listenerId
+            )
+            sendMain(id, value, listenerId)
+        } catch (error) {
+            settled = true
+            cleanup()
+            reject(error)
+        }
     })
 
     if (callback) callback(returnData)

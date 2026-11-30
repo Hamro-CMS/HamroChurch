@@ -102,6 +102,7 @@
     }
 
     async function saveHymn() {
+        if (saving) return
         if (!title.trim() || !lyrics.trim()) {
             errorMessage = "Title and lyrics are required."
             return
@@ -112,33 +113,43 @@
 
         saving = true
         errorMessage = ""
-        const result = await requestMain(Main.SAVE_HYMN, {
-            id: editId || undefined,
-            title,
-            titleEn,
-            lyrics,
-            categoryId,
-            number: cleanNumber,
-            authors
-        })
-        saving = false
+        try {
+            const result = await requestMain(
+                Main.SAVE_HYMN,
+                {
+                    id: editId || undefined,
+                    title,
+                    titleEn,
+                    lyrics,
+                    categoryId,
+                    number: cleanNumber,
+                    authors
+                },
+                undefined,
+                30000
+            )
 
-        if (!result?.success) {
-            errorMessage = result?.error || "Could not save hymn."
-            return
-        }
-
-        await loadHymns()
-        const resolvedId = result.id || editId
-        if (resolvedId) {
-            hymnSelectedId.set(resolvedId)
-            const updatedHymn = get(hymnItems).find((h) => h.id === resolvedId || h.sourceKey === resolvedId)
-            if (updatedHymn) {
-                syncLinkedHymnShows(updatedHymn, cleanNumber)
+            if (!result?.success) {
+                errorMessage = result?.error || (result === undefined ? "Saving hymn timed out. Please try again." : "Could not save hymn.")
+                return
             }
+
+            await loadHymns()
+            const resolvedId = result.id || editId
+            if (resolvedId) {
+                hymnSelectedId.set(resolvedId)
+                const updatedHymn = get(hymnItems).find((h) => h.id === resolvedId || h.sourceKey === resolvedId)
+                if (updatedHymn) {
+                    syncLinkedHymnShows(updatedHymn, cleanNumber)
+                }
+            }
+            if (isEditing) newToast("hymns.updated")
+            activePopup.set(null)
+        } catch (err) {
+            errorMessage = err instanceof Error ? err.message : "Could not save hymn."
+        } finally {
+            saving = false
         }
-        if (isEditing) newToast("hymns.updated")
-        activePopup.set(null)
     }
 
     onDestroy(() => hymnEditTarget.set(null))

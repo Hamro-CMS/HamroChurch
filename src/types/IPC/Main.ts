@@ -530,19 +530,19 @@ export interface MainReturnPayloads {
     } | null>
     [Main.GET_MEDIA_FOLDER_PATH]: string
     [Main.READ_BIBLES_FOLDER]: Promise<{ path: string; name: string }[]>
-    [Main.READ_HYMNS]: { path: string | null; content: string | null }
-    [Main.SAVE_HYMN]: {
+    [Main.READ_HYMNS]: Promise<{ path: string | null; content: string | null }>
+    [Main.SAVE_HYMN]: Promise<{
         success: boolean
         path?: string
         id?: string
         error?: string
-    }
-    [Main.DELETE_HYMN]: {
+    }>
+    [Main.DELETE_HYMN]: Promise<{
         success: boolean
         deletedShowIds?: string[]
         error?: string
-    }
-    [Main.SYNC_HYMN_SHOWS]: void
+    }>
+    [Main.SYNC_HYMN_SHOWS]: Promise<{ success: boolean; updated?: number; error?: string }>
     [Main.RESET_HYMNS]: Promise<{ success: boolean; error?: string }>
     [Main.NEPALI_TRANSLITERATE]: Promise<string[]>
     [Main.FILE_INFO]: {

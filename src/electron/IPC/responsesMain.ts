@@ -442,10 +442,106 @@ function readBiblesFolder() {
     })
 }
 
-function readHamroHymns() {
+const RETRYABLE_FS_ERRORS = new Set(["EBUSY", "EPERM", "EACCES", "EMFILE", "ENFILE"])
+let hymnWriteQueue: Promise<any> = Promise.resolve()
+
+function enqueueHymnWrite<T>(task: () => Promise<T>): Promise<T> {
+    const next = hymnWriteQueue.then(task, task)
+    hymnWriteQueue = next.catch(() => {})
+    return next
+}
+
+async function delayMs(ms: number) {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function readTextFileSafeAsync(filePath: string): Promise<string> {
+    try {
+        return await fs.promises.readFile(filePath, "utf8")
+    } catch (error: any) {
+        if (error?.code === "ENOENT") return ""
+        throw error
+    }
+}
+
+async function writeTextFileSafeAsync(filePath: string, content: string): Promise<void> {
+    const dir = path.dirname(filePath)
+    const base = path.basename(filePath)
+    const tempPath = path.join(dir, `.${base}.${Date.now()}-${uid(6)}.tmp`)
+
+    try {
+        await fs.promises.writeFile(tempPath, content, "utf8")
+
+        let lastErr: any = null
+        for (let attempt = 0; attempt < 5; attempt++) {
+            try {
+                await fs.promises.rename(tempPath, filePath)
+                return
+            } catch (err: any) {
+                lastErr = err
+                if (!RETRYABLE_FS_ERRORS.has(String(err?.code || ""))) break
+                await delayMs(60 * (attempt + 1))
+            }
+        }
+
+        // Fallback for OneDrive/Windows transient rename locks: write directly with retry
+        await fs.promises.unlink(tempPath).catch(() => {})
+        for (let attempt = 0; attempt < 5; attempt++) {
+            try {
+                await fs.promises.writeFile(filePath, content, "utf8")
+                return
+            } catch (err: any) {
+                lastErr = err
+                if (!RETRYABLE_FS_ERRORS.has(String(err?.code || ""))) break
+                await delayMs(60 * (attempt + 1))
+            }
+        }
+
+        throw lastErr || new Error(`Failed to write file: ${filePath}`)
+    } catch (err) {
+        await fs.promises.unlink(tempPath).catch(() => {})
+        throw err
+    }
+}
+
+async function findLinkedHymnShowFilesAsync(showsFolder: string, hymnId: string): Promise<string[]> {
+    const lowerId = hymnId.toLowerCase()
+    const suffix = `-${lowerId}.show`
+    const candidates = new Set<string>()
+
+    try {
+        const allShows = (_store.SHOWS?.store || {}) as Record<string, any>
+        for (const [showId, entry] of Object.entries(allShows)) {
+            if (!entry || typeof entry !== "object") continue
+            const metaKey = String(entry?.quickAccess?.metadata?.hymnSourceKey || "")
+            const name = String(entry?.name || showId)
+            const isLegacy = entry?.origin === "hamro-hymns" && !metaKey && name.toLowerCase().endsWith(`-${lowerId}`)
+            if (metaKey === hymnId || isLegacy) {
+                candidates.add(path.join(showsFolder, `${name}.show`))
+            }
+        }
+    } catch {
+        // Ignore store access errors and rely on filename suffix scan below
+    }
+
+    try {
+        const fileNames = await fs.promises.readdir(showsFolder)
+        for (const fileName of fileNames) {
+            if (fileName.toLowerCase().endsWith(suffix)) {
+                candidates.add(path.join(showsFolder, fileName))
+            }
+        }
+    } catch {
+        // Ignore missing shows folder
+    }
+
+    return Array.from(candidates)
+}
+
+async function readHamroHymns() {
     const excludedSourceKeys = new Set(["song1928", "song1929", "song1930"])
 
-    const normalizePayload = (content: string, filePath: string) => {
+    const normalizePayload = async (content: string, filePath: string) => {
         try {
             const payload = JSON.parse(content)
             if (!Array.isArray(payload?.categories)) return content
@@ -473,7 +569,7 @@ function readHamroHymns() {
 
             if (!changed) return content
             const nextContent = JSON.stringify(payload, null, 2)
-            writeFile(filePath, nextContent)
+            await writeTextFileSafeAsync(filePath, nextContent).catch(() => {})
             return nextContent
         } catch {
             return content
@@ -482,218 +578,231 @@ function readHamroHymns() {
 
     const root = getDataFolderRoot()
     const primaryPath = path.join(root, "data", "nepali_hymns.json")
-    const primaryContent = readFile(primaryPath)
+    const primaryContent = await readTextFileSafeAsync(primaryPath)
     if (primaryContent)
         return {
             path: primaryPath,
-            content: normalizePayload(primaryContent, primaryPath)
+            content: await normalizePayload(primaryContent, primaryPath)
         }
 
     const candidates = [path.join(root, "nepali_hymns.json"), path.join(root, "imports", "nepali_hymns.json"), path.join(root, "imports", "Hymns", "nepali_hymns.json"), path.join(root, "imports", "Aradhana Studio", "nepali_hymns.json"), path.join(root, "imports", "Hamro Church", "nepali_hymns.json"), path.join(root, "import", "nepali_hymns.json"), path.join("C:\\Mandali Show", "church-presentation-app", "data", "nepali_hymns.json")]
 
     for (const candidate of candidates) {
-        const content = readFile(candidate)
-        if (content) return { path: candidate, content: normalizePayload(content, candidate) }
+        const content = await readTextFileSafeAsync(candidate)
+        if (content) return { path: candidate, content: await normalizePayload(content, candidate) }
     }
 
     return { path: null, content: null }
 }
 
-function saveHamroHymn(data: { id?: string; title: string; titleEn?: string; lyrics: string; categoryId: "bhajan" | "chorus" | "children" | "new"; number?: string; authors?: string }) {
-    try {
-        const dataFolder = createFolder(path.join(getDataFolderRoot(), "data"))
-        const targetPath = path.join(dataFolder, "nepali_hymns.json")
+function applyHymnRecordToPayload(
+    payload: any,
+    data: { id?: string; title: string; titleEn?: string; lyrics: string; categoryId: "bhajan" | "chorus" | "children" | "new"; number?: string; authors?: string }
+) {
+    if (!Array.isArray(payload.categories)) payload.categories = []
+    payload.version = 2
+    payload.language = "ne"
+    payload.source = { name: "Aradhana Studio", url: "https://hamrocms.com" }
 
-        let payload: any = null
-        const existingContent = readFile(targetPath)
-        if (existingContent) {
-            payload = JSON.parse(existingContent)
-        } else {
-            const fallback = readHamroHymns()
-            payload = fallback.content
-                ? JSON.parse(fallback.content)
-                : {
-                      version: 2,
-                      source: { name: "Aradhana Studio" },
-                      language: "ne",
-                      categories: []
-                  }
-        }
+    const categoryNameMap = {
+        bhajan: "Bhajan",
+        chorus: "Chorus",
+        children: "Bal Sangati",
+        new: "New Songs"
+    } as const
 
-        if (!Array.isArray(payload.categories)) payload.categories = []
-        payload.version = 2
-        payload.language = "ne"
-        payload.source = { name: "Aradhana Studio", url: "https://hamrocms.com" }
+    const categoryName = categoryNameMap[data.categoryId] || "Bhajan"
+    let category = payload.categories.find((entry: any) => String(entry.name || "").toLowerCase() === categoryName.toLowerCase())
+    if (!category) {
+        category = { name: categoryName, songs: [] }
+        payload.categories.push(category)
+    }
+    if (!Array.isArray(category.songs)) category.songs = []
 
-        const categoryNameMap = {
-            bhajan: "Bhajan",
-            chorus: "Chorus",
-            children: "Bal Sangati",
-            new: "New Songs"
-        } as const
+    const editId = String(data.id || "").trim()
+    const hymnId = editId || `manual-${Date.now()}`
+    const normalizedLyrics = String(data.lyrics || "")
+        .replace(/\r\n/g, "\n")
+        .trim()
+    const slides = normalizedLyrics
+        .split(/\n\s*\n/)
+        .map((entry) => entry.trim())
+        .filter(Boolean)
 
-        const categoryName = categoryNameMap[data.categoryId] || "Bhajan"
-        let category = payload.categories.find((entry: any) => String(entry.name || "").toLowerCase() === categoryName.toLowerCase())
-        if (!category) {
-            category = { name: categoryName, songs: [] }
-            payload.categories.push(category)
-        }
-        if (!Array.isArray(category.songs)) category.songs = []
+    const toAsciiDigits = (raw: string) => raw.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966))
+    const trimmedNumber = toAsciiDigits(String(data.number || "")).replace(/[^\d]/g, "")
+    const manualPrefix = data.categoryId === "chorus" ? "c" : data.categoryId === "children" ? "ch" : data.categoryId === "new" ? "n" : "s"
 
-        const editId = String(data.id || "").trim()
-        const hymnId = editId || `manual-${Date.now()}`
-        const normalizedLyrics = String(data.lyrics || "")
-            .replace(/\r\n/g, "\n")
-            .trim()
-        const slides = normalizedLyrics
-            .split(/\n\s*\n/)
-            .map((entry) => entry.trim())
-            .filter(Boolean)
-
-        const toAsciiDigits = (raw: string) => raw.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966))
-        const trimmedNumber = toAsciiDigits(String(data.number || "")).replace(/[^\d]/g, "")
-        const manualPrefix = data.categoryId === "chorus" ? "c" : data.categoryId === "children" ? "ch" : data.categoryId === "new" ? "n" : "s"
-
-        // When editing, keep the original song book references (kb:, mg:, sz:...) and source page, so the hymn book number is not lost.
-        // kb refs of another category are dropped, so an explicit category change by the user is respected.
-        // If the user explicitly clears the number while editing, drop kb: refs too so the cleared state persists.
-        let previousSong: any = null
-        if (editId) {
-            for (const entry of payload.categories) {
-                const found = Array.isArray(entry.songs) ? entry.songs.find((song: any) => String(song.sourceKey || "") === editId) : null
-                if (found) {
-                    previousSong = found
-                    break
-                }
+    // When editing, keep the original song book references (kb:, mg:, sz:...) and source page, so the hymn book number is not lost.
+    // kb refs of another category are dropped, so an explicit category change by the user is respected.
+    // If the user explicitly clears the number while editing, drop kb: refs too so the cleared state persists.
+    let previousSong: any = null
+    if (editId) {
+        for (const entry of payload.categories) {
+            const found = Array.isArray(entry.songs) ? entry.songs.find((song: any) => String(song.sourceKey || "") === editId) : null
+            if (found) {
+                previousSong = found
+                break
             }
-        }
-        const kbPatterns = {
-            bhajan: /^(?:[a-z]+)?s\d+$/i,
-            chorus: /^(?:[a-z]+)?c\d+$/i,
-            children: /^(?:[a-z]+)?ch\d+$/i,
-            new: /^(?:[a-z]+)?(?:nw|np|ms)\d+$/i
-        } as const
-        const keptRefs: string[] = (Array.isArray(previousSong?.sourceRefs) ? previousSong.sourceRefs : []).filter((ref: any) => {
-            const [prefix = "", code = ""] = String(ref || "").split(":")
-            if (prefix.toLowerCase() === "manual") return false
-            if (prefix.toLowerCase() === "kb") {
-                if (editId && !trimmedNumber) return false
-                return (kbPatterns[data.categoryId] || kbPatterns.bhajan).test(toAsciiDigits(code.trim()))
-            }
-            return true
-        })
-        const sourceRefs = trimmedNumber ? [`manual:${manualPrefix}${trimmedNumber}`, ...keptRefs] : keptRefs
-        const now = Date.now()
-        const songRecord = {
-            sourceKey: hymnId,
-            sourcePage: String(previousSong?.sourcePage || ""),
-            title: String(data.title || "").trim(),
-            titleEn: String(data.titleEn || "").trim() || null,
-            category: categoryName,
-            language: "ne",
-            sourceRefs,
-            lyrics: normalizedLyrics,
-            slides,
-            authors: String(data.authors || "").trim(),
-            hasLyrics: true,
-            updatedAt: now,
-            rawDetails: editId ? (trimmedNumber ? `Edited (${trimmedNumber})` : "Edited manually") : trimmedNumber ? `Added manually (${trimmedNumber})` : "Added manually"
-        }
-
-        // When editing, drop the previous copy from every category before re-adding it.
-        if (editId) {
-            for (const entry of payload.categories) {
-                if (Array.isArray(entry.songs)) entry.songs = entry.songs.filter((song: any) => String(song.sourceKey || "") !== editId)
-            }
-        }
-
-        category.songs.push(songRecord)
-
-        writeFile(targetPath, JSON.stringify(payload, null, 2))
-
-        // Immediately sync any existing .show files on disk linked to this hymn so neither unloaded
-        // shows nor closing without clicking File > Save can ever revert or show stale hymn slides.
-        syncHymnShowFilesOnDisk(hymnId, songRecord, data.categoryId, trimmedNumber, now)
-
-        return { success: true, path: targetPath, id: hymnId }
-    } catch (error) {
-        return {
-            success: false,
-            error: error instanceof Error ? error.message : String(error)
         }
     }
+    const kbPatterns = {
+        bhajan: /^(?:[a-z]+)?s\d+$/i,
+        chorus: /^(?:[a-z]+)?c\d+$/i,
+        children: /^(?:[a-z]+)?ch\d+$/i,
+        new: /^(?:[a-z]+)?(?:nw|np|ms)\d+$/i
+    } as const
+    const keptRefs: string[] = (Array.isArray(previousSong?.sourceRefs) ? previousSong.sourceRefs : []).filter((ref: any) => {
+        const [prefix = "", code = ""] = String(ref || "").split(":")
+        if (prefix.toLowerCase() === "manual") return false
+        if (prefix.toLowerCase() === "kb") {
+            if (editId && !trimmedNumber) return false
+            return (kbPatterns[data.categoryId] || kbPatterns.bhajan).test(toAsciiDigits(code.trim()))
+        }
+        return true
+    })
+    const sourceRefs = trimmedNumber ? [`manual:${manualPrefix}${trimmedNumber}`, ...keptRefs] : keptRefs
+    const now = Date.now()
+    const songRecord = {
+        sourceKey: hymnId,
+        sourcePage: String(previousSong?.sourcePage || ""),
+        title: String(data.title || "").trim(),
+        titleEn: String(data.titleEn || "").trim() || null,
+        category: categoryName,
+        language: "ne",
+        sourceRefs,
+        lyrics: normalizedLyrics,
+        slides,
+        authors: String(data.authors || "").trim(),
+        hasLyrics: true,
+        updatedAt: now,
+        rawDetails: editId ? (trimmedNumber ? `Edited (${trimmedNumber})` : "Edited manually") : trimmedNumber ? `Added manually (${trimmedNumber})` : "Added manually"
+    }
+
+    // When editing, drop the previous copy from every category before re-adding it.
+    if (editId) {
+        for (const entry of payload.categories) {
+            if (Array.isArray(entry.songs)) entry.songs = entry.songs.filter((song: any) => String(song.sourceKey || "") !== editId)
+        }
+    }
+
+    category.songs.push(songRecord)
+    return { editId, hymnId, songRecord, trimmedNumber, now }
+}
+
+function saveHamroHymn(data: { id?: string; title: string; titleEn?: string; lyrics: string; categoryId: "bhajan" | "chorus" | "children" | "new"; number?: string; authors?: string }) {
+    return enqueueHymnWrite(async () => {
+        try {
+            const dataFolder = createFolder(path.join(getDataFolderRoot(), "data"))
+            const targetPath = path.join(dataFolder, "nepali_hymns.json")
+
+            let payload: any = null
+            const existingContent = await readTextFileSafeAsync(targetPath)
+            if (existingContent) {
+                payload = JSON.parse(existingContent)
+            } else {
+                const fallback = await readHamroHymns()
+                payload = fallback.content
+                    ? JSON.parse(fallback.content)
+                    : {
+                          version: 2,
+                          source: { name: "Aradhana Studio" },
+                          language: "ne",
+                          categories: []
+                      }
+            }
+
+            const { editId, hymnId, songRecord, trimmedNumber, now } = applyHymnRecordToPayload(payload, data)
+
+            await writeTextFileSafeAsync(targetPath, JSON.stringify(payload, null, 2))
+
+            // Only edits can have existing linked .show files on disk; sync only indexed/matching files asynchronously.
+            if (editId) {
+                await syncHymnShowFilesOnDiskAsync(hymnId, songRecord, data.categoryId, trimmedNumber, now)
+            }
+
+            return { success: true, path: targetPath, id: hymnId }
+        } catch (error) {
+            return {
+                success: false,
+                error: error instanceof Error ? error.message : String(error)
+            }
+        }
+    })
 }
 
 function deleteHamroHymn(data: { id: string }) {
-    try {
-        const hymnId = String(data?.id || "").trim()
-        if (!hymnId) {
-            return { success: false, error: "Missing hymn ID." }
-        }
-        if (/^(?:song\d+|stuti-[A-Za-z0-9_-]{11})$/i.test(hymnId)) {
-            return { success: false, error: "Built-in system hymns cannot be deleted." }
-        }
-
-        const dataFolder = createFolder(path.join(getDataFolderRoot(), "data"))
-        const targetPath = path.join(dataFolder, "nepali_hymns.json")
-
-        const existingContent = readFile(targetPath) || readHamroHymns().content
-        if (!existingContent) {
-            return { success: false, error: "Hymn catalog not found." }
-        }
-
-        const payload = JSON.parse(existingContent)
-        if (!Array.isArray(payload?.categories)) {
-            return { success: false, error: "Invalid hymn catalog." }
-        }
-
-        let removedCount = 0
-        for (const category of payload.categories) {
-            if (!Array.isArray(category?.songs)) continue
-            const before = category.songs.length
-            category.songs = category.songs.filter((song: any) => String(song?.sourceKey || "") !== hymnId)
-            removedCount += before - category.songs.length
-        }
-
-        if (removedCount === 0) {
-            return { success: false, error: "Hymn not found." }
-        }
-
-        writeFile(targetPath, JSON.stringify(payload, null, 2))
-
-        // Remove any linked .show files created from this custom hymn on disk
-        const deletedShowIds: string[] = []
+    return enqueueHymnWrite(async () => {
         try {
-            const showsFolder = getDataFolderPath("shows")
-            const fileNames = readFolder(showsFolder)
-            for (const fileName of fileNames) {
-                if (!fileName.toLowerCase().endsWith(".show")) continue
-                const fullPath = path.join(showsFolder, fileName)
-                const raw = readFile(fullPath)
-                if (!raw || !raw.includes(hymnId)) continue
-                try {
-                    const parsed = JSON.parse(raw)
-                    const showId = Array.isArray(parsed) ? String(parsed[0] || "") : ""
-                    const show = Array.isArray(parsed) ? parsed[1] : parsed
-                    if (String(show?.quickAccess?.metadata?.hymnSourceKey || "") === hymnId) {
-                        if (showId) deletedShowIds.push(showId)
-                        fs.unlinkSync(fullPath)
-                    }
-                } catch {
-                    // Ignore malformed show files
-                }
+            const hymnId = String(data?.id || "").trim()
+            if (!hymnId) {
+                return { success: false, error: "Missing hymn ID." }
             }
-        } catch (err) {
-            console.warn("Could not clean up custom hymn show files on disk:", err)
-        }
+            if (/^(?:song\d+|stuti-[A-Za-z0-9_-]{11})$/i.test(hymnId)) {
+                return { success: false, error: "Built-in system hymns cannot be deleted." }
+            }
 
-        return { success: true, deletedShowIds }
-    } catch (error) {
-        return {
-            success: false,
-            error: error instanceof Error ? error.message : String(error)
+            const dataFolder = createFolder(path.join(getDataFolderRoot(), "data"))
+            const targetPath = path.join(dataFolder, "nepali_hymns.json")
+
+            const existingContent = (await readTextFileSafeAsync(targetPath)) || (await readHamroHymns()).content
+            if (!existingContent) {
+                return { success: false, error: "Hymn catalog not found." }
+            }
+
+            const payload = JSON.parse(existingContent)
+            if (!Array.isArray(payload?.categories)) {
+                return { success: false, error: "Invalid hymn catalog." }
+            }
+
+            let removedCount = 0
+            for (const category of payload.categories) {
+                if (!Array.isArray(category?.songs)) continue
+                const before = category.songs.length
+                category.songs = category.songs.filter((song: any) => String(song?.sourceKey || "") !== hymnId)
+                removedCount += before - category.songs.length
+            }
+
+            if (removedCount === 0) {
+                return { success: false, error: "Hymn not found." }
+            }
+
+            await writeTextFileSafeAsync(targetPath, JSON.stringify(payload, null, 2))
+
+            // Remove only indexed/matching linked .show files on disk asynchronously
+            const deletedShowIds: string[] = []
+            try {
+                const showsFolder = getDataFolderPath("shows")
+                const candidatePaths = await findLinkedHymnShowFilesAsync(showsFolder, hymnId)
+                for (const fullPath of candidatePaths) {
+                    const raw = await readTextFileSafeAsync(fullPath)
+                    if (!raw || !raw.includes(hymnId)) continue
+                    try {
+                        const parsed = JSON.parse(raw)
+                        const showId = Array.isArray(parsed) ? String(parsed[0] || "") : ""
+                        const show = Array.isArray(parsed) ? parsed[1] : parsed
+                        const metaKey = String(show?.quickAccess?.metadata?.hymnSourceKey || "")
+                        const isLegacy = show?.origin === "hamro-hymns" && !metaKey && path.basename(fullPath).toLowerCase().endsWith(`-${hymnId.toLowerCase()}.show`)
+                        if (metaKey === hymnId || isLegacy) {
+                            if (showId) deletedShowIds.push(showId)
+                            await fs.promises.unlink(fullPath).catch(() => {})
+                        }
+                    } catch {
+                        // Ignore malformed show files
+                    }
+                }
+            } catch (err) {
+                console.warn("Could not clean up custom hymn show files on disk:", err)
+            }
+
+            return { success: true, deletedShowIds }
+        } catch (error) {
+            return {
+                success: false,
+                error: error instanceof Error ? error.message : String(error)
+            }
         }
-    }
+    })
 }
 
 function inferHymnSlideGroup(text: string): "chorus" | "verse" {
@@ -702,7 +811,7 @@ function inferHymnSlideGroup(text: string): "chorus" | "verse" {
     return "verse"
 }
 
-function syncHymnShowFilesOnDisk(
+async function syncHymnShowFilesOnDiskAsync(
     hymnId: string,
     songRecord: { title: string; titleEn: string | null; slides: string[]; authors: string; rawDetails: string },
     categoryId: "bhajan" | "chorus" | "children" | "new",
@@ -712,12 +821,10 @@ function syncHymnShowFilesOnDisk(
     if (!hymnId || !songRecord.slides.length) return
     try {
         const showsFolder = getDataFolderPath("shows")
-        const fileNames = readFolder(showsFolder)
-        for (const fileName of fileNames) {
-            if (!fileName.toLowerCase().endsWith(".show")) continue
-            const fullPath = path.join(showsFolder, fileName)
-            const raw = readFile(fullPath)
-            if (!raw || !raw.includes(hymnId)) continue
+        const candidatePaths = await findLinkedHymnShowFilesAsync(showsFolder, hymnId)
+        for (const fullPath of candidatePaths) {
+            const raw = await readTextFileSafeAsync(fullPath)
+            if (!raw) continue
 
             let parsed: any
             try {
@@ -729,6 +836,7 @@ function syncHymnShowFilesOnDisk(
             const show = Array.isArray(parsed) ? parsed[1] : parsed
             if (!show || typeof show !== "object") continue
 
+            const fileName = path.basename(fullPath)
             const metaSourceKey = String(show?.quickAccess?.metadata?.hymnSourceKey || "")
             const isLegacyMigrated = show?.origin === "hamro-hymns" && !metaSourceKey && fileName.toLowerCase().endsWith(`-${hymnId.toLowerCase()}.show`)
             if (metaSourceKey !== hymnId && !isLegacyMigrated) continue
@@ -798,7 +906,7 @@ function syncHymnShowFilesOnDisk(
             }
 
             const serialized = showId ? JSON.stringify([showId, updatedShow]) : JSON.stringify(updatedShow)
-            writeFile(fullPath, serialized)
+            await writeTextFileSafeAsync(fullPath, serialized)
         }
     } catch (err) {
         console.warn("Could not sync linked hymn show files on disk:", err)
@@ -817,110 +925,122 @@ export function syncHamroHymnShows(
         modifiedAt?: number
     }[] = []
 ) {
-    const normalize = (value: any) =>
-        String(value || "")
-            .replace(/\r\n/g, "\n")
-            .replace(/\r/g, "\n")
-            .trim()
-    const normalizeCategory = (value: any) => {
-        const category = String(value || "")
-            .trim()
-            .toLowerCase()
-        if (category === "chorus") return "chorus"
-        if (category === "children") return "children"
-        if (category === "new") return "new"
-        return "bhajan"
-    }
-    const toAsciiDigits = (raw: string) => raw.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966))
-    const normalizeNumber = (value: any) => toAsciiDigits(String(value || "")).replace(/[^\d]/g, "")
-    const extractNumber = (sourceRefs: any[] = []) => {
-        for (const ref of sourceRefs) {
-            const match = toAsciiDigits(String(ref || "")).match(/:(?:[a-z]+)?(\d+)\s*$/i)
-            if (match?.[1]) return String(Number.parseInt(match[1], 10))
+    return enqueueHymnWrite(async () => {
+        const normalize = (value: any) =>
+            String(value || "")
+                .replace(/\r\n/g, "\n")
+                .replace(/\r/g, "\n")
+                .trim()
+        const normalizeCategory = (value: any) => {
+            const category = String(value || "")
+                .trim()
+                .toLowerCase()
+            if (category === "chorus") return "chorus"
+            if (category === "children") return "children"
+            if (category === "new") return "new"
+            return "bhajan"
         }
-        return ""
-    }
-    const getSongLyrics = (song: any) => {
-        const lyrics = normalize(song?.lyrics)
-        if (lyrics) return lyrics
-        if (Array.isArray(song?.slides))
-            return song.slides
-                .map((slide: any) => normalize(slide))
-                .filter(Boolean)
-                .join("\n\n")
-        return ""
-    }
-    const findExistingSong = (payload: any, data: { id?: string; title: string; number?: string }) => {
-        const editId = normalize(data.id)
-        const title = normalize(data.title)
-        const number = normalizeNumber(data.number)
-        const matches: {
-            song: any
-            categoryId: "bhajan" | "chorus" | "children" | "new"
-        }[] = []
-
-        for (const category of payload?.categories || []) {
-            const categoryId = normalizeCategory(category?.name)
-            for (const song of category?.songs || []) {
-                if (editId && String(song?.sourceKey || "") === editId) return { song, categoryId }
-                if (!title || normalize(song?.title) !== title) continue
-                const songNumber = normalize(extractNumber(song?.sourceRefs || []))
-                if (!number || songNumber === number) matches.push({ song, categoryId })
+        const toAsciiDigits = (raw: string) => raw.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966))
+        const normalizeNumber = (value: any) => toAsciiDigits(String(value || "")).replace(/[^\d]/g, "")
+        const extractNumber = (sourceRefs: any[] = []) => {
+            for (const ref of sourceRefs) {
+                const match = toAsciiDigits(String(ref || "")).match(/:(?:[a-z]+)?(\d+)\s*$/i)
+                if (match?.[1]) return String(Number.parseInt(match[1], 10))
             }
+            return ""
         }
+        const getSongLyrics = (song: any) => {
+            const lyrics = normalize(song?.lyrics)
+            if (lyrics) return lyrics
+            if (Array.isArray(song?.slides))
+                return song.slides
+                    .map((slide: any) => normalize(slide))
+                    .filter(Boolean)
+                    .join("\n\n")
+            return ""
+        }
+        const findExistingSong = (payload: any, data: { id?: string; title: string; number?: string }) => {
+            const editId = normalize(data.id)
+            const title = normalize(data.title)
+            const number = normalizeNumber(data.number)
+            const matches: {
+                song: any
+                categoryId: "bhajan" | "chorus" | "children" | "new"
+            }[] = []
 
-        return matches.length === 1 ? matches[0] : null
-    }
-
-    try {
-        const existing = readHamroHymns()
-        const payload = existing.content ? JSON.parse(existing.content) : { categories: [] }
-        let updated = 0
-
-        for (const update of updates || []) {
-            const title = normalize(update?.title)
-            const lyrics = normalize(update?.lyrics)
-            if (!title || !lyrics) continue
-
-            const matched = findExistingSong(payload, update)
-            const currentSong = matched?.song
-            const nextCategoryId = normalizeCategory(update?.categoryId)
-
-            if (currentSong) {
-                const songUpdatedAt = Number(currentSong?.updatedAt || 0)
-                const showModifiedAt = Number(update?.modifiedAt || 0)
-                // Never let an older cached .show overwrite a newer Edit Hymn update
-                if (songUpdatedAt > 0 && showModifiedAt <= songUpdatedAt) continue
-                if (showModifiedAt <= 0) continue
-
-                const unchanged = normalize(currentSong?.title) === title && normalize(currentSong?.titleEn) === normalize(update?.titleEn) && normalize(currentSong?.authors) === normalize(update?.authors) && normalizeNumber(extractNumber(currentSong?.sourceRefs || [])) === normalizeNumber(update?.number) && matched?.categoryId === nextCategoryId && getSongLyrics(currentSong) === lyrics
-
-                if (unchanged) continue
-            } else {
-                // Never re-create a deleted hymn from a leftover .show entry
-                continue
+            for (const category of payload?.categories || []) {
+                const categoryId = normalizeCategory(category?.name)
+                for (const song of category?.songs || []) {
+                    if (editId && String(song?.sourceKey || "") === editId) return { song, categoryId }
+                    if (!title || normalize(song?.title) !== title) continue
+                    const songNumber = normalize(extractNumber(song?.sourceRefs || []))
+                    if (!number || songNumber === number) matches.push({ song, categoryId })
+                }
             }
 
-            const result = saveHamroHymn({
-                id: matched?.song?.sourceKey || update.id,
-                title,
-                titleEn: normalize(update?.titleEn) || undefined,
-                lyrics,
-                categoryId: nextCategoryId,
-                number: normalizeNumber(update?.number) || undefined,
-                authors: normalize(update?.authors) || undefined
-            })
-
-            if (result?.success) updated += 1
+            return matches.length === 1 ? matches[0] : null
         }
 
-        return { success: true, updated }
-    } catch (error) {
-        return {
-            success: false,
-            error: error instanceof Error ? error.message : String(error)
+        try {
+            const dataFolder = createFolder(path.join(getDataFolderRoot(), "data"))
+            const targetPath = path.join(dataFolder, "nepali_hymns.json")
+            const existingContent = (await readTextFileSafeAsync(targetPath)) || (await readHamroHymns()).content
+            const payload = existingContent ? JSON.parse(existingContent) : { categories: [] }
+            let updated = 0
+            const syncedRecords: { hymnId: string; songRecord: any; categoryId: "bhajan" | "chorus" | "children" | "new"; trimmedNumber: string; now: number }[] = []
+
+            for (const update of updates || []) {
+                const title = normalize(update?.title)
+                const lyrics = normalize(update?.lyrics)
+                if (!title || !lyrics) continue
+
+                const matched = findExistingSong(payload, update)
+                const currentSong = matched?.song
+                const nextCategoryId = normalizeCategory(update?.categoryId)
+
+                if (currentSong) {
+                    const songUpdatedAt = Number(currentSong?.updatedAt || 0)
+                    const showModifiedAt = Number(update?.modifiedAt || 0)
+                    // Never let an older cached .show overwrite a newer Edit Hymn update
+                    if (songUpdatedAt > 0 && showModifiedAt <= songUpdatedAt) continue
+                    if (showModifiedAt <= 0) continue
+
+                    const unchanged = normalize(currentSong?.title) === title && normalize(currentSong?.titleEn) === normalize(update?.titleEn) && normalize(currentSong?.authors) === normalize(update?.authors) && normalizeNumber(extractNumber(currentSong?.sourceRefs || [])) === normalizeNumber(update?.number) && matched?.categoryId === nextCategoryId && getSongLyrics(currentSong) === lyrics
+
+                    if (unchanged) continue
+                } else {
+                    // Never re-create a deleted hymn from a leftover .show entry
+                    continue
+                }
+
+                const applied = applyHymnRecordToPayload(payload, {
+                    id: matched?.song?.sourceKey || update.id,
+                    title,
+                    titleEn: normalize(update?.titleEn) || undefined,
+                    lyrics,
+                    categoryId: nextCategoryId,
+                    number: normalizeNumber(update?.number) || undefined,
+                    authors: normalize(update?.authors) || undefined
+                })
+                syncedRecords.push({ ...applied, categoryId: nextCategoryId })
+                updated += 1
+            }
+
+            if (updated > 0) {
+                await writeTextFileSafeAsync(targetPath, JSON.stringify(payload, null, 2))
+                for (const rec of syncedRecords) {
+                    await syncHymnShowFilesOnDiskAsync(rec.hymnId, rec.songRecord, rec.categoryId, rec.trimmedNumber, rec.now)
+                }
+            }
+
+            return { success: true, updated }
+        } catch (error) {
+            return {
+                success: false,
+                error: error instanceof Error ? error.message : String(error)
+            }
         }
-    }
+    })
 }
 
 async function resetHamroData() {

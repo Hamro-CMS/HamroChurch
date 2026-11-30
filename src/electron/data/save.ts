@@ -34,7 +34,7 @@ export async function save(data: SaveData) {
     }
 
     if (!reset && Array.isArray(data.hymnSyncPayloads) && data.hymnSyncPayloads.length > 0) {
-        syncHamroHymnShows(data.hymnSyncPayloads)
+        await syncHamroHymnShows(data.hymnSyncPayloads)
     }
 
     // save to files
