@@ -17,21 +17,30 @@ val hasReleaseSigning = listOf("storeFile", "storePassword", "keyAlias", "keyPas
 
 val appVersionCode = providers.gradleProperty("APP_VERSION_CODE").orElse("1").get().toInt()
 val appVersionName = providers.gradleProperty("APP_VERSION_NAME").orElse("1.0.0").get()
+val isPlayStoreBuild = providers.gradleProperty("PLAY_STORE_BUILD").orElse("false").get().toBoolean()
 
 android {
     namespace = "com.hamrochurch.remote"
-    compileSdk = 35
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "com.hamrochurch.remote"
+        applicationId = if (isPlayStoreBuild) "com.aradhana.studio" else "com.hamrochurch.remote"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName
+        buildConfigField("boolean", "ENABLE_SELF_UPDATE", (!isPlayStoreBuild).toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    if (isPlayStoreBuild) {
+        sourceSets.getByName("release") {
+            manifest.srcFile("src/play/AndroidManifest.xml")
         }
     }
 
@@ -48,7 +57,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {

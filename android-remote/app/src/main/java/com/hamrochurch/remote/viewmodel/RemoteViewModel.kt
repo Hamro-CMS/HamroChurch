@@ -3,6 +3,7 @@ package com.hamrochurch.remote.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.hamrochurch.remote.BuildConfig
 import com.hamrochurch.remote.data.ProfileStore
 import com.hamrochurch.remote.model.BibleBook
 import com.hamrochurch.remote.model.BibleInfo
@@ -212,6 +213,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun checkForAppUpdate(pcHintVersion: String? = null) {
+        if (!BuildConfig.ENABLE_SELF_UPDATE) return
         if (updateCheckInFlight) return
         val currentUpdate = _uiState.value.appUpdate
         if (currentUpdate.phase == MobileUpdatePhase.DOWNLOADING ||
