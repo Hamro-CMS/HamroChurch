@@ -40,7 +40,7 @@
     </div>
 
     {#if filtered.length}
-        {#each filtered as hymn}
+        {#each filtered as hymn (hymn.id)}
             <button
                 type="button"
                 class:selected={$hymnSelectedId === hymn.id}

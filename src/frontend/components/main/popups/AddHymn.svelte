@@ -5,7 +5,7 @@
     import { Main } from "../../../../types/IPC/Main"
     import { requestMain } from "../../../IPC/main"
     import { activePopup, shows, showsCache } from "../../../stores"
-    import { applyHymnToExistingShow, getActiveCategoryId, getNextAvailableHymnNumber, hymnEditTarget, hymnItems, hymnSelectedCategories, hymnSelectedId, loadHymns, type HymnRecord } from "../../drawer/hymns/hymns"
+    import { applyHymnToExistingShow, getActiveCategoryId, getNextAvailableHymnNumber, hymnEditTarget, hymnItems, hymnSelectedCategories, hymnSelectedId, loadHymns, upsertHymnRecord, type HymnRecord } from "../../drawer/hymns/hymns"
     import { saveTextCache } from "../../helpers/setShow"
     import { newToast } from "../../../utils/common"
     import { save } from "../../../utils/save"
@@ -134,11 +134,19 @@
                 return
             }
 
-            await loadHymns()
-            const resolvedId = result.id || editId
+            let updatedHymn: HymnRecord | null = null
+            if (result.song) {
+                updatedHymn = upsertHymnRecord(result.song)
+            } else {
+                await loadHymns()
+            }
+
+            const resolvedId = result.id || updatedHymn?.id || editId
             if (resolvedId) {
                 hymnSelectedId.set(resolvedId)
-                const updatedHymn = get(hymnItems).find((h) => h.id === resolvedId || h.sourceKey === resolvedId)
+                if (!updatedHymn) {
+                    updatedHymn = get(hymnItems).find((h) => h.id === resolvedId || h.sourceKey === resolvedId) || null
+                }
                 if (updatedHymn) {
                     syncLinkedHymnShows(updatedHymn, cleanNumber)
                 }

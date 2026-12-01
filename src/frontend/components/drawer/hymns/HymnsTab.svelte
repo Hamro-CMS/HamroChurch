@@ -49,7 +49,7 @@
     }
 
     function handleKeydown(event: KeyboardEvent) {
-        if ($activeDrawerTab !== "hymns") return
+        if ($activeDrawerTab !== "hymns" || $activePopup) return
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
             event.preventDefault()
             window.dispatchEvent(new CustomEvent("hamro-hymns-focus-search"))

@@ -535,6 +535,7 @@ export interface MainReturnPayloads {
         success: boolean
         path?: string
         id?: string
+        song?: any
         error?: string
     }>
     [Main.DELETE_HYMN]: Promise<{

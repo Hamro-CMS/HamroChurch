@@ -30,6 +30,7 @@ import { apiReturnData, broadcastMobileData, disconnectMobileClient, emitOSC, ge
 import { closeMain } from "../utils/close"
 import { addToMediaFolder, bundleMediaFiles, createFolder, getDataFolderPath, getDataFolderRoot, getFileInfo, getMediaCodec, getMediaSyncFolderPath, getMediaTracks, getPaths, getSimularPaths, loadFile, loadShowsAsync, locateMediaFile, openInSystem, readExifData, readFile, readFolder, readFolderContent, selectFiles, selectFilesDialog, selectFolder, setMediaSyncFolderPath, writeFile } from "../utils/files"
 import { getMachineId } from "../utils/helpers"
+import { enqueueHymnWrite, readTextFileSafeAsync, writeTextFileSafeAsync } from "../utils/hymnFileIO"
 import { fetchNepaliTransliteration } from "../utils/nepaliTransliteration"
 import { deleteAnalyticsServerData, getPrivacySettings, setAnalyticsConsent } from "../utils/softwareHeartbeat"
 import { dismissSoftwarePromotion, getActiveSoftwarePromotions, openSoftwarePromotionLink, recordSoftwarePromotionImpression } from "../utils/softwarePromotions"
@@ -442,68 +443,6 @@ function readBiblesFolder() {
     })
 }
 
-const RETRYABLE_FS_ERRORS = new Set(["EBUSY", "EPERM", "EACCES", "EMFILE", "ENFILE"])
-let hymnWriteQueue: Promise<any> = Promise.resolve()
-
-function enqueueHymnWrite<T>(task: () => Promise<T>): Promise<T> {
-    const next = hymnWriteQueue.then(task, task)
-    hymnWriteQueue = next.catch(() => {})
-    return next
-}
-
-async function delayMs(ms: number) {
-    await new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-async function readTextFileSafeAsync(filePath: string): Promise<string> {
-    try {
-        return await fs.promises.readFile(filePath, "utf8")
-    } catch (error: any) {
-        if (error?.code === "ENOENT") return ""
-        throw error
-    }
-}
-
-async function writeTextFileSafeAsync(filePath: string, content: string): Promise<void> {
-    const dir = path.dirname(filePath)
-    const base = path.basename(filePath)
-    const tempPath = path.join(dir, `.${base}.${Date.now()}-${uid(6)}.tmp`)
-
-    try {
-        await fs.promises.writeFile(tempPath, content, "utf8")
-
-        let lastErr: any = null
-        for (let attempt = 0; attempt < 5; attempt++) {
-            try {
-                await fs.promises.rename(tempPath, filePath)
-                return
-            } catch (err: any) {
-                lastErr = err
-                if (!RETRYABLE_FS_ERRORS.has(String(err?.code || ""))) break
-                await delayMs(60 * (attempt + 1))
-            }
-        }
-
-        // Fallback for OneDrive/Windows transient rename locks: write directly with retry
-        await fs.promises.unlink(tempPath).catch(() => {})
-        for (let attempt = 0; attempt < 5; attempt++) {
-            try {
-                await fs.promises.writeFile(filePath, content, "utf8")
-                return
-            } catch (err: any) {
-                lastErr = err
-                if (!RETRYABLE_FS_ERRORS.has(String(err?.code || ""))) break
-                await delayMs(60 * (attempt + 1))
-            }
-        }
-
-        throw lastErr || new Error(`Failed to write file: ${filePath}`)
-    } catch (err) {
-        await fs.promises.unlink(tempPath).catch(() => {})
-        throw err
-    }
-}
-
 async function findLinkedHymnShowFilesAsync(showsFolder: string, hymnId: string): Promise<string[]> {
     const lowerId = hymnId.toLowerCase()
     const suffix = `-${lowerId}.show`
@@ -568,7 +507,7 @@ async function readHamroHymns() {
             })
 
             if (!changed) return content
-            const nextContent = JSON.stringify(payload, null, 2)
+            const nextContent = JSON.stringify(payload)
             await writeTextFileSafeAsync(filePath, nextContent).catch(() => {})
             return nextContent
         } catch {
@@ -699,29 +638,43 @@ function saveHamroHymn(data: { id?: string; title: string; titleEn?: string; lyr
             let payload: any = null
             const existingContent = await readTextFileSafeAsync(targetPath)
             if (existingContent) {
-                payload = JSON.parse(existingContent)
-            } else {
+                try {
+                    payload = JSON.parse(existingContent)
+                } catch {
+                    payload = null
+                }
+            }
+            if (!payload || typeof payload !== "object") {
                 const fallback = await readHamroHymns()
-                payload = fallback.content
-                    ? JSON.parse(fallback.content)
-                    : {
-                          version: 2,
-                          source: { name: "Aradhana Studio" },
-                          language: "ne",
-                          categories: []
-                      }
+                if (fallback.content) {
+                    try {
+                        payload = JSON.parse(fallback.content)
+                    } catch {
+                        payload = null
+                    }
+                }
+            }
+            if (!payload || typeof payload !== "object") {
+                payload = {
+                    version: 2,
+                    source: { name: "Aradhana Studio", url: "https://hamrocms.com" },
+                    language: "ne",
+                    categories: []
+                }
             }
 
             const { editId, hymnId, songRecord, trimmedNumber, now } = applyHymnRecordToPayload(payload, data)
 
-            await writeTextFileSafeAsync(targetPath, JSON.stringify(payload, null, 2))
+            await writeTextFileSafeAsync(targetPath, JSON.stringify(payload))
 
-            // Only edits can have existing linked .show files on disk; sync only indexed/matching files asynchronously.
+            // Sync linked .show files in the background so saving a hymn responds immediately without hanging.
             if (editId) {
-                await syncHymnShowFilesOnDiskAsync(hymnId, songRecord, data.categoryId, trimmedNumber, now)
+                void syncHymnShowFilesOnDiskAsync(hymnId, songRecord, data.categoryId, trimmedNumber, now).catch((err) => {
+                    console.warn("Background linked hymn show sync failed:", err)
+                })
             }
 
-            return { success: true, path: targetPath, id: hymnId }
+            return { success: true, path: targetPath, id: hymnId, song: songRecord }
         } catch (error) {
             return {
                 success: false,
@@ -767,7 +720,7 @@ function deleteHamroHymn(data: { id: string }) {
                 return { success: false, error: "Hymn not found." }
             }
 
-            await writeTextFileSafeAsync(targetPath, JSON.stringify(payload, null, 2))
+            await writeTextFileSafeAsync(targetPath, JSON.stringify(payload))
 
             // Remove only indexed/matching linked .show files on disk asynchronously
             const deletedShowIds: string[] = []
@@ -1027,7 +980,7 @@ export function syncHamroHymnShows(
             }
 
             if (updated > 0) {
-                await writeTextFileSafeAsync(targetPath, JSON.stringify(payload, null, 2))
+                await writeTextFileSafeAsync(targetPath, JSON.stringify(payload))
                 for (const rec of syncedRecords) {
                     await syncHymnShowFilesOnDiskAsync(rec.hymnId, rec.songRecord, rec.categoryId, rec.trimmedNumber, rec.now)
                 }

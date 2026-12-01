@@ -274,7 +274,7 @@ export async function fetchStutiMediaFeed(forceFresh = false, emit = true): Prom
             parsed.videos = await enrichStutiDescriptions(parsed.videos, baseline)
             currentFeed = parsed
             writeDiskCache(parsed)
-            syncStutiSongsIntoHymnsFile(parsed.videos)
+            void syncStutiSongsIntoHymnsFile(parsed.videos)
             if (emit) sendToMain(ToMain.STUTI_MEDIA_SONGS, parsed)
             return parsed
         }
@@ -282,7 +282,7 @@ export async function fetchStutiMediaFeed(forceFresh = false, emit = true): Prom
         // Keep cached / seed feed silently when offline
     }
 
-    syncStutiSongsIntoHymnsFile(baseline.videos)
+    void syncStutiSongsIntoHymnsFile(baseline.videos)
     if (emit) sendToMain(ToMain.STUTI_MEDIA_SONGS, baseline)
     return baseline
 }

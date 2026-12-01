@@ -194,7 +194,6 @@
     $: tabs = keysToID(drawerTabs)
     $: visibleTabs = tabs.filter(
         (tab) =>
-            (tab.id !== "stuti" || activeTab === "stuti") &&
             $drawerTabsData[tab.id]?.enabled !== false &&
             getAccess(tab.id).global !== "none" &&
             (!$focusMode || !hiddenInFocusMode.includes(tab.id))

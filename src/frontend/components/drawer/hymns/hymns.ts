@@ -335,6 +335,82 @@ export function formatHymnNumber(value: string, typingLanguage: HymnTypingLangua
     return typingLanguage === "ne" || shouldUseNepaliLocale(typingLanguage) ? toNepaliDigits(value) : value
 }
 
+function buildHymnRecord(song: RawHymnSong, fallbackCategoryName = "", index = 0): HymnRecord | null {
+    if (shouldExcludeHymn(song)) return null
+
+    const title = normalizeWhitespace(String(song.title || ""))
+    const titleEn = normalizeWhitespace(String(song.titleEn || ""))
+    const verses = deriveVerses(song)
+    const lyrics = verses.length > 1 ? verses.join("\n\n") : normalizeWhitespace(String(song.lyrics || verses[0] || ""))
+    if (!title || !lyrics || !verses.length) return null
+
+    const resolved = resolveHymnNumber(song.sourceRefs || [], mapCategoryId(song.category || fallbackCategoryName || "") as HymnBookCategoryId)
+    const categoryId = resolved.categoryId
+    const number = resolved.number
+    const firstLine = verses[0]?.split("\n").map((line) => line.trim()).find(Boolean) || title
+    const transliteration = normalizeWhitespace(titleEn || romanizeNepali(title))
+    const slidesCount = verses.length
+    const wordCount = lyrics.split(/\s+/).filter(Boolean).length
+    const repeatChorus = verses.some((verse) => inferSlideGroup(verse) === "chorus") && verses.length > 1
+    const updatedAt = Number(song.updatedAt || 0) || 0
+
+    const rawSourceKey = String(song.sourceKey || "")
+    const isCustom = !/^(?:song\d+|stuti-[A-Za-z0-9_-]{11})$/i.test(rawSourceKey)
+
+    return {
+        id: rawSourceKey || `hymn-${index}-${uid(4)}`,
+        sourceKey: rawSourceKey,
+        sourcePage: String(song.sourcePage || ""),
+        isCustom,
+        title,
+        titleEn,
+        transliteration,
+        categoryRaw: String(song.category || fallbackCategoryName || ""),
+        categoryId,
+        number,
+        lyrics,
+        verses,
+        authors: normalizeWhitespace(String(song.authors || "")),
+        updatedAt,
+        rawDetails: normalizeWhitespace(String(song.rawDetails || "")),
+        firstLine,
+        slidesCount,
+        wordCount,
+        repeatChorus,
+        searchTitle: normalizeSearchText(title),
+        searchTitleEn: normalizeSearchText(titleEn),
+        searchTransliteration: normalizeSearchText(transliteration),
+        searchLyrics: normalizeSearchText(lyrics),
+        searchNumber: normalizeSearchText(number)
+    }
+}
+
+export function upsertHymnRecord(song: RawHymnSong): HymnRecord | null {
+    const built = buildHymnRecord(song, song.category || "")
+    if (!built) return null
+
+    let resultRecord = built
+    hymnItems.update((current) => {
+        const key = built.sourceKey || built.id
+        const filtered = current.filter((item) => item.id !== key && item.sourceKey !== key)
+
+        // If the saved hymn has no explicit number, assign the next sequential number in its category.
+        if (!built.number && built.categoryId !== "all") {
+            const nextNum = getNextAvailableHymnNumber(built.categoryId, filtered)
+            resultRecord = {
+                ...built,
+                number: nextNum,
+                searchNumber: normalizeSearchText(nextNum)
+            }
+        }
+
+        return [...filtered, resultRecord]
+    })
+
+    hymnSourceDates.update((dates) => ({ ...dates, modified: Date.now() }))
+    return resultRecord
+}
+
 export async function loadHymns() {
     hymnLoading.set(true)
     hymnLoadError.set("")
@@ -357,53 +433,8 @@ export async function loadHymns() {
 
         ;(parsed.categories || []).forEach((category) => {
             ;(category.songs || []).forEach((song, index) => {
-                if (shouldExcludeHymn(song)) return
-
-                const title = normalizeWhitespace(String(song.title || ""))
-                const titleEn = normalizeWhitespace(String(song.titleEn || ""))
-                const verses = deriveVerses(song)
-                const lyrics = verses.length > 1 ? verses.join("\n\n") : normalizeWhitespace(String(song.lyrics || verses[0] || ""))
-                if (!title || !lyrics || !verses.length) return
-
-                const resolved = resolveHymnNumber(song.sourceRefs || [], mapCategoryId(song.category || category.name || "") as HymnBookCategoryId)
-                const categoryId = resolved.categoryId
-                const number = resolved.number
-                const firstLine = verses[0]?.split("\n").map((line) => line.trim()).find(Boolean) || title
-                const transliteration = normalizeWhitespace(titleEn || romanizeNepali(title))
-                const slidesCount = verses.length
-                const wordCount = lyrics.split(/\s+/).filter(Boolean).length
-                const repeatChorus = verses.some((verse) => inferSlideGroup(verse) === "chorus") && verses.length > 1
-                const updatedAt = Number(song.updatedAt || 0) || 0
-
-                const rawSourceKey = String(song.sourceKey || "")
-                const isCustom = !/^(?:song\d+|stuti-[A-Za-z0-9_-]{11})$/i.test(rawSourceKey)
-
-                items.push({
-                    id: rawSourceKey || `hymn-${index}-${uid(4)}`,
-                    sourceKey: rawSourceKey,
-                    sourcePage: String(song.sourcePage || ""),
-                    isCustom,
-                    title,
-                    titleEn,
-                    transliteration,
-                    categoryRaw: String(song.category || category.name || ""),
-                    categoryId,
-                    number,
-                    lyrics,
-                    verses,
-                    authors: normalizeWhitespace(String(song.authors || "")),
-                    updatedAt,
-                    rawDetails: normalizeWhitespace(String(song.rawDetails || "")),
-                    firstLine,
-                    slidesCount,
-                    wordCount,
-                    repeatChorus,
-                    searchTitle: normalizeSearchText(title),
-                    searchTitleEn: normalizeSearchText(titleEn),
-                    searchTransliteration: normalizeSearchText(transliteration),
-                    searchLyrics: normalizeSearchText(lyrics),
-                    searchNumber: normalizeSearchText(number)
-                })
+                const record = buildHymnRecord(song, category.name || "", index)
+                if (record) items.push(record)
             })
         })
 
@@ -757,7 +788,13 @@ export async function deleteHymnById(targetHymnId?: string) {
         return next
     })
 
-    await loadHymns()
+    hymnItems.update((current) => {
+        const next = current.filter((item) => item.id !== targetKey && item.sourceKey !== targetKey)
+        if (get(hymnSelectedId) === hymn.id || get(hymnSelectedId) === targetKey) {
+            hymnSelectedId.set(next[0]?.id || "")
+        }
+        return next
+    })
     if (removedShowIds.size > 0) {
         save(false, { autosave: true })
     }
