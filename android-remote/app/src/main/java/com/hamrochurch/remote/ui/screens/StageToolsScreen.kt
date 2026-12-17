@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
@@ -103,7 +104,9 @@ fun StageToolsScreen(
     onMovePointer: (Float, Float) -> Unit,
     onReleasePointer: () -> Unit,
     onSetVolumeNav: (Boolean) -> Unit,
-    onSetKeepAwake: (Boolean) -> Unit
+    onSetKeepAwake: (Boolean) -> Unit,
+    onSetAnalyticsConsent: (Boolean) -> Unit = {},
+    onOpenPrivacy: () -> Unit = {}
 ) {
     val ne = state.nepaliLanguage
     var alertText by rememberSaveable { mutableStateOf("") }
@@ -391,6 +394,38 @@ fun StageToolsScreen(
                 ) {
                     Text(AppStrings.keepScreenOnToggle(ne), fontSize = 14.sp)
                     Switch(checked = state.keepScreenAwake, onCheckedChange = onSetKeepAwake)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = AppStrings.analyticsConsentTitle(ne),
+                        fontSize = 14.sp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    )
+                    Switch(
+                        checked = state.privacy.consent == true,
+                        onCheckedChange = onSetAnalyticsConsent
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenPrivacy,
+                    border = BorderStroke(1.dp, SanctuaryBorder),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Shield,
+                        contentDescription = null,
+                        tint = HamroCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(AppStrings.privacyManageBtn(ne), fontSize = 13.sp)
                 }
             }
         }

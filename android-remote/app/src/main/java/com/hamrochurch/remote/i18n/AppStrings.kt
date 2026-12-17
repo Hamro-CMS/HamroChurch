@@ -118,4 +118,29 @@ object AppStrings {
     fun volumeKeyToggle(ne: Boolean) = if (ne) "भोल्युम बटनले स्लाइड सार्ने" else "Volume Keys Change Slides"
     fun keepScreenOnToggle(ne: Boolean) = if (ne) "स्क्रिन निभ्न नदिने (Keep Awake)" else "Keep Phone Screen Awake"
     fun touchLocked(ne: Boolean) = if (ne) "टच लक छ (खोल्न थिच्नुस्)" else "Touch Locked (Tap lock to unlock)"
+
+    // Privacy & Anonymous Usage Runtime Tracking
+    fun analyticsConsentTitle(ne: Boolean) = if (ne) "अज्ञात प्रयोग तथ्याङ्क" else "Anonymous Usage Statistics"
+    fun analyticsConsentBody(ne: Boolean) = if (ne) {
+        "आराधना स्टुडियो रिमोटलाई अझ राम्रो बनाउन हामी केवल आधारभूत र अज्ञात (Anonymous) तथ्याङ्क मात्र सङ्कलन गर्छौँ: देश/सहर, Android प्रणाली, एप भर्सन र एप प्रयोग गरिएको समय। हामी कहिल्यै तपाईँको नाम, IP ठेगाना, फोनको नाम वा चर्चको कुनै डाटा सङ्कलन गर्दैनौँ। तपाईँले यसलाई जुनसुकै बेला Privacy सेटिङबाट बन्द गर्न सक्नुहुन्छ।"
+    } else {
+        "To help improve Aradhana Studio Remote, we only collect basic, anonymous statistics: your Country/City, Android OS, app version, and how long the app is used. We NEVER collect your name, IP address, phone name, or any church data. You can turn this off anytime in Privacy settings."
+    }
+    fun analyticsAccept(ne: Boolean) = if (ne) "स्वीकार गर्नुहोस्" else "Accept"
+    fun analyticsDecline(ne: Boolean) = if (ne) "अस्वीकार" else "Decline"
+    fun privacyLinkLabel(ne: Boolean) = if (ne) "गोपनीयता (Privacy)" else "Privacy"
+    fun privacySettingsTitle(ne: Boolean) = if (ne) "गोपनीयता र प्रयोग तथ्याङ्क" else "Privacy & Usage Statistics"
+    fun privacyStatusEnabled(ne: Boolean) = if (ne) "अज्ञात प्रयोग तथ्याङ्क: सक्रिय" else "Anonymous Usage Statistics: Enabled"
+    fun privacyStatusOff(ne: Boolean) = if (ne) "अज्ञात प्रयोग तथ्याङ्क: बन्द (कुनै डाटा पठाइँदैन)" else "Anonymous Usage Statistics: Off (Zero Telemetry Sent)"
+    fun privacyZeroPiiSummary(ne: Boolean) = if (ne) {
+        "चर्चको सबै कनेक्सन र विवरण तपाईँको लोकल Wi-Fi मै सीमित रहन्छ। हामी कहिल्यै नाम, IP ठेगाना, फोनको नाम वा हार्डवेयर ID सङ्कलन गर्दैनौँ।"
+    } else {
+        "All church connections stay 100% local on your Wi-Fi. We NEVER collect your name, IP address, device name, or hardware identifiers."
+    }
+    fun privacyShareToggle(ne: Boolean) = if (ne) "अज्ञात प्रयोग तथ्याङ्क साझा गर्नुहोस् (Android, सहर/देश, समय)" else "Share Anonymous Usage Statistics (OS, City/Country, Duration)"
+    fun privacyManageBtn(ne: Boolean) = if (ne) "गोपनीयता र सर्भर डाटा मेटाउनुहोस्" else "Manage Privacy & Delete Server Logs"
+    fun privacyDeviceIdLabel(ne: Boolean) = if (ne) "अज्ञात डिभाइस ID (Anonymous UUID)" else "Anonymous Device ID"
+    fun privacyDeleteLogsBtn(ne: Boolean) = if (ne) "यो ID को सर्भर डाटा मेटाउनुहोस्" else "Delete Server Logs for This Device ID"
+    fun privacyDeletingLogs(ne: Boolean) = if (ne) "सर्भर डाटा मेटिँदैछ..." else "Deleting Server Logs..."
+    fun closeBtn(ne: Boolean) = if (ne) "बन्द गर्नुहोस्" else "Close"
 }

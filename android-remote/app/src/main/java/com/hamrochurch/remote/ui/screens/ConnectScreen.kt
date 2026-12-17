@@ -98,6 +98,7 @@ fun ConnectScreen(
     onDeleteProfile: (String) -> Unit,
     onRefreshNearbyPcs: () -> Unit = {},
     onPairDiscoveredPc: (DiscoveredChurchPc, String) -> Unit = { _, _ -> },
+    onOpenPrivacy: () -> Unit = {},
     onShowError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -662,6 +663,17 @@ fun ConnectScreen(
                         )
                     }
                 }
+            )
+            Text(
+                text = "  ·  ",
+                fontSize = 12.sp,
+                color = TextSecondary
+            )
+            Text(
+                text = AppStrings.privacyLinkLabel(ne),
+                fontSize = 12.sp,
+                color = HamroCyan,
+                modifier = Modifier.clickable(onClick = onOpenPrivacy)
             )
         }
     }

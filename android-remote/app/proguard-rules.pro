@@ -2,6 +2,7 @@
 -renamesourcefileattribute SourceFile
 
 # App classes (models, serialization, UI entrypoints)
+-keep class com.hamrochurch.remote.AradhanaRemoteApp { *; }
 -keep class com.hamrochurch.remote.model.** { *; }
 -keep class com.hamrochurch.remote.data.** { *; }
 -keep class com.hamrochurch.remote.network.** { *; }

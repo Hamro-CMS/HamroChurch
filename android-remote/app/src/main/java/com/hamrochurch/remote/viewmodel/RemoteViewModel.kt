@@ -3,6 +3,7 @@ package com.hamrochurch.remote.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.hamrochurch.remote.AradhanaRemoteApp
 import com.hamrochurch.remote.BuildConfig
 import com.hamrochurch.remote.data.ProfileStore
 import com.hamrochurch.remote.model.BibleBook
@@ -27,6 +28,8 @@ import com.hamrochurch.remote.nepali.NepaliPhoneticEngine
 import com.hamrochurch.remote.network.HamroRemoteClient
 import com.hamrochurch.remote.network.MobileAppUpdateState
 import com.hamrochurch.remote.network.MobileAppUpdater
+import com.hamrochurch.remote.network.MobilePrivacySettings
+import com.hamrochurch.remote.network.MobileRuntimeTracker
 import com.hamrochurch.remote.network.MobileUpdatePhase
 import com.hamrochurch.remote.network.PromotionClient
 import com.hamrochurch.remote.security.LanSecurityValidator
@@ -109,11 +112,19 @@ data class RemoteUiState(
     val promotions: List<MobilePromotion> = emptyList(),
 
     // Mobile App Self-Updater
-    val appUpdate: MobileAppUpdateState = MobileAppUpdateState()
+    val appUpdate: MobileAppUpdateState = MobileAppUpdateState(),
+
+    // Zero-PII Mobile App Runtime Tracking & Privacy
+    val privacy: MobilePrivacySettings = MobilePrivacySettings(consent = null, anonymousDeviceId = ""),
+    val privacyDialogOpen: Boolean = false,
+    val deletingAnalyticsData: Boolean = false,
+    val analyticsStatusNote: String? = null
 )
 
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
-    private val profileStore = ProfileStore(application)
+    private val appInstance = application as? AradhanaRemoteApp
+    private val profileStore = appInstance?.profileStore ?: ProfileStore(application)
+    private val runtimeTracker = appInstance?.runtimeTracker ?: MobileRuntimeTracker.createDefault(application, profileStore)
     private val promotionClient = PromotionClient()
     private val appUpdater = MobileAppUpdater(application)
     private var updateCheckInFlight = false
@@ -129,7 +140,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             nepaliTypingEnabled = profileStore.isNepaliTypingEnabled(),
             volumeNavEnabled = profileStore.isVolumeNavEnabled(),
             keepScreenAwake = profileStore.isKeepScreenAwake(),
-            savedProfiles = profileStore.getProfiles()
+            savedProfiles = profileStore.getProfiles(),
+            privacy = runtimeTracker.readPrivacySettings()
         )
     )
     val uiState: StateFlow<RemoteUiState> = _uiState.asStateFlow()
@@ -173,6 +185,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 if (!err.isNullOrBlank()) {
                     _uiState.update { it.copy(errorMessage = err) }
                 }
+            }
+        }
+        viewModelScope.launch {
+            runtimeTracker.privacySettings.collect { settings ->
+                _uiState.update { it.copy(privacy = settings) }
             }
         }
 
@@ -318,6 +335,81 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun setKeepScreenAwake(enabled: Boolean) {
         profileStore.setKeepScreenAwake(enabled)
         _uiState.update { it.copy(keepScreenAwake = enabled) }
+    }
+
+    // --- ZERO-PII RUNTIME TRACKING & PRIVACY ---
+
+    fun setAnalyticsConsent(consent: Boolean, showFeedback: Boolean = false) {
+        val updated = runtimeTracker.setAnalyticsConsent(consent)
+        _uiState.update { it.copy(privacy = updated, analyticsStatusNote = null) }
+        if (showFeedback) {
+            val ne = _uiState.value.nepaliLanguage
+            showToast(
+                if (consent) {
+                    if (ne) "अज्ञात प्रयोग तथ्याङ्क सक्रिय गरियो।" else "Anonymous usage statistics enabled."
+                } else {
+                    if (ne) "अज्ञात प्रयोग तथ्याङ्क बन्द गरियो।" else "Anonymous usage statistics turned off."
+                }
+            )
+        }
+    }
+
+    fun openPrivacyDialog() {
+        _uiState.update {
+            it.copy(
+                privacy = runtimeTracker.readPrivacySettings(),
+                privacyDialogOpen = true,
+                analyticsStatusNote = null
+            )
+        }
+    }
+
+    fun closePrivacyDialog() {
+        _uiState.update { it.copy(privacyDialogOpen = false, analyticsStatusNote = null) }
+    }
+
+    fun deleteAnalyticsServerData() {
+        if (_uiState.value.deletingAnalyticsData) return
+        _uiState.update { it.copy(deletingAnalyticsData = true, analyticsStatusNote = null) }
+        viewModelScope.launch {
+            val result = runtimeTracker.deleteServerData()
+            val ne = _uiState.value.nepaliLanguage
+            val note = if (result.success) {
+                if (result.deleted > 0) {
+                    if (ne) {
+                        "${result.deleted} वटा अज्ञात सर्भर रेकर्ड मेटियो र नयाँ स्थानीय ID बनाइयो।"
+                    } else {
+                        "Deleted ${result.deleted} anonymous server record(s) and generated a new local Device ID."
+                    }
+                } else {
+                    if (ne) {
+                        "तपाईँको डिभाइसको कुनै सर्भर डाटा बाँकी छैन र नयाँ स्थानीय ID बनाइयो।"
+                    } else {
+                        "Verified zero server logs remain and generated a new local Device ID."
+                    }
+                }
+            } else {
+                if (ne) {
+                    "सर्भरमा जडान हुन सकेन (${result.error ?: "नेटवर्क त्रुटि"})। कृपया पुनः प्रयास गर्नुहोस् वा support@hamrocms.com मा सम्पर्क गर्नुहोस्।"
+                } else {
+                    "Could not reach server (${result.error ?: "network error"}). Please try again or email support@hamrocms.com."
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    deletingAnalyticsData = false,
+                    privacy = runtimeTracker.readPrivacySettings(),
+                    analyticsStatusNote = note
+                )
+            }
+            showToast(
+                if (result.success) {
+                    if (ne) "अज्ञात सर्भर डाटा मेटियो।" else "Anonymous server logs deleted."
+                } else {
+                    if (ne) "सर्भर डाटा मेटाउन सकिएन।" else "Could not delete server logs right now."
+                }
+            )
+        }
     }
 
     fun selectTab(tab: MainTab) {

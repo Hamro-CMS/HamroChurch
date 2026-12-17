@@ -54,6 +54,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,8 +67,10 @@ import com.hamrochurch.remote.model.MainTab
 import com.hamrochurch.remote.network.MobileAppUpdater
 import com.hamrochurch.remote.network.MobileUpdatePhase
 import com.hamrochurch.remote.ui.QrCaptureActivity
+import com.hamrochurch.remote.ui.components.AnalyticsConsentDialog
 import com.hamrochurch.remote.ui.components.MobilePromotionOverlay
 import com.hamrochurch.remote.ui.components.MobileUpdateBanner
+import com.hamrochurch.remote.ui.components.PrivacySettingsDialog
 import com.hamrochurch.remote.ui.screens.BibleScreen
 import com.hamrochurch.remote.ui.screens.ConnectScreen
 import com.hamrochurch.remote.ui.screens.HymnsScreen
@@ -205,8 +209,35 @@ private fun HamroRemoteRoot(
     viewModel: RemoteViewModel
 ) {
     val ne = state.nepaliLanguage
+    val clipboardManager = LocalClipboardManager.current
     val isActiveSession = state.connectionStatus == ConnectionStatus.CONNECTED ||
         state.connectionStatus == ConnectionStatus.RECONNECTING
+
+    if (state.privacy.consent == null) {
+        AnalyticsConsentDialog(
+            nepaliLanguage = ne,
+            onAccept = { viewModel.setAnalyticsConsent(true) },
+            onDecline = { viewModel.setAnalyticsConsent(false) }
+        )
+    }
+
+    if (state.privacyDialogOpen) {
+        PrivacySettingsDialog(
+            privacy = state.privacy,
+            deleting = state.deletingAnalyticsData,
+            statusNote = state.analyticsStatusNote,
+            nepaliLanguage = ne,
+            onToggleConsent = { enabled -> viewModel.setAnalyticsConsent(enabled, showFeedback = true) },
+            onCopyDeviceId = { id ->
+                clipboardManager.setText(AnnotatedString(id))
+                viewModel.showToast(
+                    if (ne) "अज्ञात डिभाइस ID कपी गरियो।" else "Anonymous Device ID copied."
+                )
+            },
+            onDeleteServerLogs = viewModel::deleteAnalyticsServerData,
+            onDismiss = viewModel::closePrivacyDialog
+        )
+    }
 
     if (!isActiveSession) {
         Scaffold(
@@ -238,6 +269,7 @@ private fun HamroRemoteRoot(
                 onDeleteProfile = viewModel::deleteSavedProfile,
                 onRefreshNearbyPcs = viewModel::refreshNearbyPcs,
                 onPairDiscoveredPc = viewModel::pairDiscoveredPcWithPin,
+                onOpenPrivacy = viewModel::openPrivacyDialog,
                 onShowError = viewModel::showToast,
                 modifier = Modifier.padding(innerPadding)
             )
@@ -506,7 +538,9 @@ private fun HamroRemoteRoot(
                         onMovePointer = { x, y -> viewModel.movePointer(x, y) },
                         onReleasePointer = viewModel::releasePointer,
                         onSetVolumeNav = viewModel::setVolumeNavEnabled,
-                        onSetKeepAwake = viewModel::setKeepScreenAwake
+                        onSetKeepAwake = viewModel::setKeepScreenAwake,
+                        onSetAnalyticsConsent = { enabled -> viewModel.setAnalyticsConsent(enabled, showFeedback = true) },
+                        onOpenPrivacy = viewModel::openPrivacyDialog
                     )
                 }
 

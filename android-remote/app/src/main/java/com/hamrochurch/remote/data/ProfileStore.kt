@@ -5,10 +5,12 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.hamrochurch.remote.model.ChurchPcProfile
+import com.hamrochurch.remote.network.TelemetryStorage
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
-class ProfileStore(context: Context) {
+class ProfileStore(context: Context) : TelemetryStorage {
     private val appContext = context.applicationContext
 
     private val prefs: SharedPreferences by lazy {
@@ -133,6 +135,41 @@ class ProfileStore(context: Context) {
         prefs.edit().putString(KEY_DISMISSED_PROMOTIONS, obj.toString()).apply()
     }
 
+    override fun getAnalyticsConsent(): Boolean? {
+        val version = prefs.getInt(KEY_ANALYTICS_CONSENT_VERSION, 0)
+        if (version != ANALYTICS_CONSENT_VERSION) return null
+        if (!prefs.contains(KEY_ANALYTICS_CONSENT)) return null
+        return prefs.getBoolean(KEY_ANALYTICS_CONSENT, false)
+    }
+
+    override fun getAnalyticsConsentUpdatedAt(): String? {
+        return prefs.getString(KEY_ANALYTICS_CONSENT_UPDATED_AT, null)?.takeIf { it.isNotBlank() }
+    }
+
+    override fun setAnalyticsConsent(consent: Boolean, updatedAtIso: String) {
+        prefs.edit()
+            .putBoolean(KEY_ANALYTICS_CONSENT, consent)
+            .putInt(KEY_ANALYTICS_CONSENT_VERSION, ANALYTICS_CONSENT_VERSION)
+            .putString(KEY_ANALYTICS_CONSENT_UPDATED_AT, updatedAtIso)
+            .apply()
+    }
+
+    override fun getOrCreateAnonymousDeviceId(): String {
+        val stored = prefs.getString(KEY_ANONYMOUS_DEVICE_ID, null)?.trim()
+        if (!stored.isNullOrEmpty() && UUID_V4_REGEX.matches(stored)) {
+            return stored
+        }
+        val generated = UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_ANONYMOUS_DEVICE_ID, generated).apply()
+        return generated
+    }
+
+    override fun rotateAnonymousDeviceId(): String {
+        val rotated = UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_ANONYMOUS_DEVICE_ID, rotated).apply()
+        return rotated
+    }
+
     companion object {
         private const val PREFS_NAME = "hamro_church_remote_secure_prefs"
         private const val KEY_PROFILES = "saved_pc_profiles"
@@ -142,5 +179,14 @@ class ProfileStore(context: Context) {
         private const val KEY_KEEP_AWAKE = "keep_screen_awake"
         private const val KEY_NEPALI_TYPING = "nepali_phonetic_typing"
         private const val KEY_DISMISSED_PROMOTIONS = "dismissed_promotions"
+        private const val KEY_ANALYTICS_CONSENT = "analytics_consent"
+        private const val KEY_ANALYTICS_CONSENT_VERSION = "analytics_consent_version"
+        private const val KEY_ANALYTICS_CONSENT_UPDATED_AT = "analytics_consent_updated_at"
+        private const val KEY_ANONYMOUS_DEVICE_ID = "anonymous_device_id"
+        const val ANALYTICS_CONSENT_VERSION = 2
+        val UUID_V4_REGEX = Regex(
+            "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            RegexOption.IGNORE_CASE
+        )
     }
 }

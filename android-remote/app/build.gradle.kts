@@ -22,7 +22,9 @@ val isPlayStoreBuild = providers.gradleProperty("PLAY_STORE_BUILD").orElse("fals
 android {
     namespace = "com.hamrochurch.remote"
     compileSdk = 36
-    ndkVersion = "28.2.13676358"
+    if (isPlayStoreBuild) {
+        ndkVersion = "28.2.13676358"
+    }
 
     defaultConfig {
         applicationId = if (isPlayStoreBuild) "com.aradhana.studio" else "com.hamrochurch.remote"
@@ -59,8 +61,10 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            ndk {
-                debugSymbolLevel = "SYMBOL_TABLE"
+            if (isPlayStoreBuild) {
+                ndk {
+                    debugSymbolLevel = "SYMBOL_TABLE"
+                }
             }
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
