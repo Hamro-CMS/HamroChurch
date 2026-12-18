@@ -32,7 +32,7 @@ import { addToMediaFolder, bundleMediaFiles, createFolder, getDataFolderPath, ge
 import { getMachineId } from "../utils/helpers"
 import { enqueueHymnWrite, readTextFileSafeAsync, writeTextFileSafeAsync } from "../utils/hymnFileIO"
 import { fetchNepaliTransliteration } from "../utils/nepaliTransliteration"
-import { deleteAnalyticsServerData, getPrivacySettings, setAnalyticsConsent } from "../utils/softwareHeartbeat"
+import { deleteAnalyticsServerData, getPrivacySettings, relayMobileHeartbeat, setAnalyticsConsent } from "../utils/softwareHeartbeat"
 import { dismissSoftwarePromotion, getActiveSoftwarePromotions, openSoftwarePromotionLink, recordSoftwarePromotionImpression } from "../utils/softwarePromotions"
 import { getStutiMediaFeed } from "../utils/stutiMedia"
 import { LyricSearch } from "../utils/LyricSearch"
@@ -262,6 +262,7 @@ export const mainResponses: MainResponses = {
     [Main.GET_PRIVACY_SETTINGS]: () => getPrivacySettings(),
     [Main.SET_ANALYTICS_CONSENT]: (data) => setAnalyticsConsent(!!data?.consent),
     [Main.DELETE_ANALYTICS_DATA]: () => deleteAnalyticsServerData(),
+    [Main.RELAY_MOBILE_HEARTBEAT]: (data) => relayMobileHeartbeat(data),
     // Software Promotions / Announcements
     [Main.GET_SOFTWARE_PROMOTION]: () => getActiveSoftwarePromotions(),
     [Main.DISMISS_SOFTWARE_PROMOTION]: (data) => dismissSoftwarePromotion(data),

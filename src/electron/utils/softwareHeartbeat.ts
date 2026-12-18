@@ -145,13 +145,11 @@ export function buildAnonymousTelemetryPayload(event: HeartbeatEvent) {
     }
 }
 
-async function sendHeartbeat(event: HeartbeatEvent = "heartbeat", timeout = 8000) {
+async function sendHeartbeat(event: HeartbeatEvent = "heartbeat", timeout = 8000): Promise<boolean> {
     // Strict Consent Gate: NEVER send any network ping unless analytics_consent === true
-    if (getAnalyticsConsent() !== true) return
+    if (getAnalyticsConsent() !== true) return false
 
     try {
-        if (event === "start") hasSentStart = true
-
         const response = await axios.post(resolveHeartbeatUrl(), buildAnonymousTelemetryPayload(event), {
             timeout,
             headers: {
@@ -161,12 +159,90 @@ async function sendHeartbeat(event: HeartbeatEvent = "heartbeat", timeout = 8000
             }
         })
 
+        if (event === "start") hasSentStart = true
+
         if (event !== "stop" && response.data && ("promotions" in response.data || "promotion" in response.data)) {
             void ingestPromotionsFromServer(response.data)
         }
+        return true
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         console.warn(`Anonymous usage ping skipped: ${message}`)
+        return false
+    }
+}
+
+const VALID_MOBILE_PLATFORMS = new Set(["Android", "iOS"])
+const VALID_MOBILE_ARCHS = new Set(["arm64", "arm", "x64", "x86"])
+const VALID_HEARTBEAT_EVENTS = new Set<HeartbeatEvent>(["start", "heartbeat", "stop"])
+const SAFE_VERSION_REGEX = /^[0-9A-Za-z._+-]{1,32}$/
+
+export interface MobileHeartbeatRelayPayload {
+    anonymous_device_id: string
+    os_platform: "Android" | "iOS"
+    arch: string
+    app_version: string
+    session_id: string
+    session_started_at: string
+    session_duration: number
+    event: HeartbeatEvent
+}
+
+/**
+ * Relays a strictly validated, Zero-PII heartbeat from a paired Aradhana Studio Remote
+ * mobile app when the phone is on a local church Wi-Fi/hotspot without direct internet
+ * while the PC is online. Never forwards arbitrary fields or LAN/church data.
+ */
+export async function relayMobileHeartbeat(raw: Partial<MobileHeartbeatRelayPayload> | null | undefined): Promise<boolean> {
+    if (!raw || typeof raw !== "object") return false
+
+    const deviceId = String(raw.anonymous_device_id || "").trim()
+    const sessionIdVal = String(raw.session_id || "").trim()
+    if (!UUID_V4_REGEX.test(deviceId) || !UUID_V4_REGEX.test(sessionIdVal)) return false
+
+    const rawPlatform = String(raw.os_platform || "Android").trim()
+    const osPlatform = (VALID_MOBILE_PLATFORMS.has(rawPlatform) ? rawPlatform : "Android") as "Android" | "iOS"
+
+    const rawArch = String(raw.arch || "arm64").trim().toLowerCase()
+    const arch = VALID_MOBILE_ARCHS.has(rawArch) ? rawArch : "arm64"
+
+    const appVersion = String(raw.app_version || "").trim()
+    if (!SAFE_VERSION_REGEX.test(appVersion)) return false
+
+    const rawEvent = String(raw.event || "").trim() as HeartbeatEvent
+    if (!VALID_HEARTBEAT_EVENTS.has(rawEvent)) return false
+
+    const startedAtRaw = String(raw.session_started_at || "").trim().slice(0, 40)
+    const parsedStarted = Date.parse(startedAtRaw)
+    const sessionStartedAtIso = Number.isFinite(parsedStarted) ? new Date(parsedStarted).toISOString() : new Date().toISOString()
+
+    const rawDuration = Number(raw.session_duration)
+    const sessionDuration = Number.isFinite(rawDuration) ? Math.min(86400 * 7, Math.max(2, Math.floor(rawDuration))) : 2
+
+    const sanitizedPayload: MobileHeartbeatRelayPayload = {
+        anonymous_device_id: deviceId,
+        os_platform: osPlatform,
+        arch,
+        app_version: appVersion,
+        session_id: sessionIdVal,
+        session_started_at: sessionStartedAtIso,
+        session_duration: sessionDuration,
+        event: rawEvent
+    }
+
+    try {
+        const response = await axios.post(resolveHeartbeatUrl(), sanitizedPayload, {
+            timeout: rawEvent === "stop" ? 2500 : 6000,
+            headers: {
+                Accept: "application/json",
+                "Content-Type": "application/json",
+                "User-Agent": `AradhanaStudioRemote/${appVersion} (${osPlatform}; relayed)`
+            },
+            validateStatus: (status) => status >= 200 && status < 300
+        })
+        return response.status >= 200 && response.status < 300
+    } catch {
+        return false
     }
 }
 
@@ -209,7 +285,7 @@ export function startSoftwareHeartbeat() {
             clearTelemetryTimers()
             return
         }
-        void sendHeartbeat("heartbeat")
+        void sendHeartbeat(hasSentStart ? "heartbeat" : "start")
     }, HEARTBEAT_INTERVAL_MS)
 }
 

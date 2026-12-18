@@ -181,6 +181,7 @@ export enum Main {
     GET_PRIVACY_SETTINGS = "GET_PRIVACY_SETTINGS",
     SET_ANALYTICS_CONSENT = "SET_ANALYTICS_CONSENT",
     DELETE_ANALYTICS_DATA = "DELETE_ANALYTICS_DATA",
+    RELAY_MOBILE_HEARTBEAT = "RELAY_MOBILE_HEARTBEAT",
     // Software Promotions / Announcements
     GET_SOFTWARE_PROMOTION = "GET_SOFTWARE_PROMOTION",
     DISMISS_SOFTWARE_PROMOTION = "DISMISS_SOFTWARE_PROMOTION",
@@ -424,6 +425,16 @@ export interface MainSendPayloads {
         event?: "impression" | "click"
         source?: "desktop" | "mobile"
     }
+    [Main.RELAY_MOBILE_HEARTBEAT]: {
+        anonymous_device_id: string
+        os_platform?: "Android" | "iOS"
+        arch?: string
+        app_version: string
+        session_id: string
+        session_started_at: string
+        session_duration: number
+        event: "start" | "heartbeat" | "stop"
+    }
     [Main.GET_STUTI_MEDIA_SONGS]?: undefined
     [Main.REFRESH_STUTI_MEDIA_SONGS]?: undefined
 }
@@ -588,6 +599,7 @@ export interface MainReturnPayloads {
     [Main.GET_PRIVACY_SETTINGS]: PrivacySettings
     [Main.SET_ANALYTICS_CONSENT]: PrivacySettings
     [Main.DELETE_ANALYTICS_DATA]: Promise<DeleteAnalyticsResult>
+    [Main.RELAY_MOBILE_HEARTBEAT]: Promise<boolean>
     // Software Promotions / Announcements
     [Main.GET_SOFTWARE_PROMOTION]: Promise<SoftwarePromotionPayload[]>
     [Main.DISMISS_SOFTWARE_PROMOTION]: boolean

@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,8 +37,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hamrochurch.remote.BuildConfig
 import com.hamrochurch.remote.i18n.AppStrings
+import com.hamrochurch.remote.network.HeartbeatChannel
 import com.hamrochurch.remote.network.MobilePrivacySettings
+import com.hamrochurch.remote.network.MobileTelemetrySyncState
 import com.hamrochurch.remote.ui.theme.HamroCyan
 import com.hamrochurch.remote.ui.theme.HamroPink
 import com.hamrochurch.remote.ui.theme.LiveGreen
@@ -110,11 +114,14 @@ fun AnalyticsConsentDialog(
 @Composable
 fun PrivacySettingsDialog(
     privacy: MobilePrivacySettings,
+    syncState: MobileTelemetrySyncState,
+    syncingNow: Boolean,
     deleting: Boolean,
     statusNote: String?,
     nepaliLanguage: Boolean,
     onToggleConsent: (Boolean) -> Unit,
     onCopyDeviceId: (String) -> Unit,
+    onSyncNow: () -> Unit,
     onDeleteServerLogs: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -167,6 +174,26 @@ fun PrivacySettingsDialog(
                             fontWeight = FontWeight.Bold,
                             color = if (enabled) LiveGreen else TextSecondary
                         )
+                        Text(
+                            text = AppStrings.appVersionLabel(nepaliLanguage, BuildConfig.VERSION_NAME),
+                            fontSize = 11.5.sp,
+                            color = HamroCyan,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (enabled) {
+                            val syncLine = when {
+                                syncState.lastSyncedAtMs != null && syncState.lastChannel == HeartbeatChannel.DIRECT ->
+                                    AppStrings.privacyChannelDirect(nepaliLanguage)
+                                syncState.lastSyncedAtMs != null && syncState.lastChannel == HeartbeatChannel.PC_RELAY ->
+                                    AppStrings.privacyChannelPcRelay(nepaliLanguage)
+                                else -> AppStrings.privacySyncPending(nepaliLanguage)
+                            }
+                            Text(
+                                text = syncLine,
+                                fontSize = 11.5.sp,
+                                color = if (syncState.lastSyncedAtMs != null) LiveGreen else TextSecondary
+                            )
+                        }
                         Text(
                             text = AppStrings.privacyZeroPiiSummary(nepaliLanguage),
                             fontSize = 12.sp,
@@ -233,6 +260,35 @@ fun PrivacySettingsDialog(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                if (enabled) {
+                    OutlinedButton(
+                        onClick = onSyncNow,
+                        enabled = !syncingNow && !deleting,
+                        border = BorderStroke(1.dp, HamroCyan.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (syncingNow) {
+                            CircularProgressIndicator(
+                                color = HamroCyan,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(AppStrings.privacySyncingNow(nepaliLanguage), fontSize = 12.5.sp, color = HamroCyan)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                tint = HamroCyan,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(AppStrings.privacySyncNowBtn(nepaliLanguage), fontSize = 12.5.sp, color = HamroCyan)
                         }
                     }
                 }

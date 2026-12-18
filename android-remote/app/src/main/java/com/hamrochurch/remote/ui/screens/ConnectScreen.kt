@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import com.hamrochurch.remote.BuildConfig
 import com.hamrochurch.remote.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -674,6 +675,11 @@ fun ConnectScreen(
                 fontSize = 12.sp,
                 color = HamroCyan,
                 modifier = Modifier.clickable(onClick = onOpenPrivacy)
+            )
+            Text(
+                text = "  ·  v${BuildConfig.VERSION_NAME}",
+                fontSize = 11.sp,
+                color = TextSecondary
             )
         }
     }

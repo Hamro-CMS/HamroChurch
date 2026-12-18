@@ -104,6 +104,7 @@ import {
     mobileProjectHymn,
     mobileProjectScripture,
     mobilePromotionEvent,
+    mobileTelemetryHeartbeat,
     mobileScriptureStep,
     mobileSelectProject,
     mobileSelectSlide,
@@ -461,7 +462,8 @@ export const API_ACTIONS = {
     mobile_timer_action: (data: any) => mobileTimerAction(data),
     mobile_pointer: (data: any) => mobilePointer(data),
     get_mobile_promotions: () => getMobilePromotions(),
-    mobile_promotion_event: (data: any) => mobilePromotionEvent(data)
+    mobile_promotion_event: (data: any) => mobilePromotionEvent(data),
+    mobile_telemetry_heartbeat: (data: any) => mobileTelemetryHeartbeat(data)
 }
 
 /// RECEIVER / SENDER ///

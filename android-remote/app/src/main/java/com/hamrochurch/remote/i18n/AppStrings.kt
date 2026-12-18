@@ -142,5 +142,11 @@ object AppStrings {
     fun privacyDeviceIdLabel(ne: Boolean) = if (ne) "अज्ञात डिभाइस ID (Anonymous UUID)" else "Anonymous Device ID"
     fun privacyDeleteLogsBtn(ne: Boolean) = if (ne) "यो ID को सर्भर डाटा मेटाउनुहोस्" else "Delete Server Logs for This Device ID"
     fun privacyDeletingLogs(ne: Boolean) = if (ne) "सर्भर डाटा मेटिँदैछ..." else "Deleting Server Logs..."
+    fun privacySyncNowBtn(ne: Boolean) = if (ne) "अहिले लाइभ स्थिति सिङ्क गर्नुहोस्" else "Sync Live Status Now"
+    fun privacySyncingNow(ne: Boolean) = if (ne) "सिङ्क हुँदैछ..." else "Syncing..."
+    fun privacyChannelDirect(ne: Boolean) = if (ne) "लाइभ सिङ्क: सिधा इन्टरनेट (HTTPS)" else "Live synced via Direct HTTPS"
+    fun privacyChannelPcRelay(ne: Boolean) = if (ne) "लाइभ सिङ्क: चर्च PC रिले (LAN)" else "Live synced via Church PC Relay"
+    fun privacySyncPending(ne: Boolean) = if (ne) "सिङ्क प्रतीक्षामा (इन्टरनेट वा अनलाइन PC खोज्दै)" else "Waiting for internet or online Church PC"
+    fun appVersionLabel(ne: Boolean, version: String) = if (ne) "एप भर्सन: v$version" else "App Version: v$version"
     fun closeBtn(ne: Boolean) = if (ne) "बन्द गर्नुहोस्" else "Close"
 }

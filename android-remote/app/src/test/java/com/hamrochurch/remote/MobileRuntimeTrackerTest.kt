@@ -1,5 +1,6 @@
 package com.hamrochurch.remote
 
+import com.hamrochurch.remote.network.HeartbeatChannel
 import com.hamrochurch.remote.network.HeartbeatEvent
 import com.hamrochurch.remote.network.MobileDeleteAnalyticsResult
 import com.hamrochurch.remote.network.MobileHeartbeatClient
@@ -45,10 +46,12 @@ class MobileRuntimeTrackerTest {
     private class FakeTelemetryTransport : TelemetryTransport {
         val sentPayloads = mutableListOf<JSONObject>()
         val deletedIds = mutableListOf<String>()
+        var sendShouldSucceed = true
         var deleteShouldSucceed = true
         var deletedCount = 3
 
         override suspend fun sendHeartbeat(payload: JSONObject, timeoutMs: Long): Boolean {
+            if (!sendShouldSucceed) return false
             sentPayloads.add(JSONObject(payload.toString()))
             return true
         }
@@ -242,14 +245,14 @@ class MobileRuntimeTrackerTest {
         val originalId = storage.getOrCreateAnonymousDeviceId()
         assertTrue(MobileHeartbeatClient.isValidUuidV4(originalId))
 
-        // App starts foregrounded, user clicks Accept -> starts tracking
+        // App starts foregrounded, user clicks Accept -> starts tracking immediately
         tracker.onAppForegrounded()
         tracker.setAnalyticsConsent(true)
-        nowMs += 2_500L
-        advanceTimeBy(2_500L)
         runCurrent()
         assertEquals(1, transport.sentPayloads.size)
+        assertEquals("start", transport.sentPayloads[0].getString("event"))
         assertEquals(originalId, transport.sentPayloads[0].getString("anonymous_device_id"))
+        assertEquals(HeartbeatChannel.DIRECT, tracker.syncState.value.lastChannel)
 
         // Opting out immediately stops all pings without sending a stop network ping
         tracker.setAnalyticsConsent(false)
@@ -267,5 +270,62 @@ class MobileRuntimeTrackerTest {
         assertNotEquals(originalId, deleteResult.anonymousDeviceId)
         assertTrue(MobileHeartbeatClient.isValidUuidV4(deleteResult.anonymousDeviceId))
         assertEquals(deleteResult.anonymousDeviceId, storage.getOrCreateAnonymousDeviceId())
+    }
+
+    @Test
+    fun offlinePhone_retriesStartAndFallsBackToPcLanRelay() = runTest {
+        val storage = FakeTelemetryStorage(initialConsent = true)
+        val transport = FakeTelemetryTransport().apply { sendShouldSucceed = false }
+        val relayedPayloads = mutableListOf<JSONObject>()
+        var pcConnected = false
+        var nowMs = 1_796_000_000_000L
+
+        val tracker = MobileRuntimeTracker(
+            storage = storage,
+            transport = transport,
+            appVersion = "1.7.54",
+            arch = "arm64",
+            scope = backgroundScope,
+            clockMs = { nowMs },
+            initialDelayMs = 2_500L,
+            retryDelayMs = 15_000L,
+            heartbeatIntervalMs = 60_000L,
+            backgroundGraceMs = 750L
+        )
+        tracker.setPcRelayFallback { payload ->
+            if (!pcConnected) {
+                false
+            } else {
+                relayedPayloads.add(JSONObject(payload.toString()))
+                true
+            }
+        }
+
+        // Launch offline -> initial start fails, syncState marks failed, hasSentStart remains false
+        tracker.onAppForegrounded()
+        nowMs += 2_500L
+        advanceTimeBy(2_500L)
+        runCurrent()
+        assertTrue(transport.sentPayloads.isEmpty())
+        assertTrue(relayedPayloads.isEmpty())
+        assertTrue(tracker.syncState.value.lastAttemptFailed)
+
+        // Phone pairs with an online Church PC -> nudgeSyncIfNeeded immediately relays "start"
+        pcConnected = true
+        nowMs += 3_000L
+        tracker.nudgeSyncIfNeeded()
+        runCurrent()
+        assertEquals(1, relayedPayloads.size)
+        assertEquals("start", relayedPayloads[0].getString("event"))
+        assertEquals("Android", relayedPayloads[0].getString("os_platform"))
+        assertEquals(HeartbeatChannel.PC_RELAY, tracker.syncState.value.lastChannel)
+        assertFalse(tracker.syncState.value.lastAttemptFailed)
+
+        // Manual syncNow sends heartbeat over PC relay
+        nowMs += 5_000L
+        val synced = tracker.syncNow()
+        assertTrue(synced)
+        assertEquals(2, relayedPayloads.size)
+        assertEquals("heartbeat", relayedPayloads[1].getString("event"))
     }
 }

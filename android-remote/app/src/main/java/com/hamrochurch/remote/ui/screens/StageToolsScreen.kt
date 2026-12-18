@@ -62,6 +62,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hamrochurch.remote.BuildConfig
 import com.hamrochurch.remote.i18n.AppStrings
 import com.hamrochurch.remote.nepali.NepaliPhoneticEngine
 import com.hamrochurch.remote.ui.components.NepaliInputField
@@ -427,6 +428,11 @@ fun StageToolsScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(AppStrings.privacyManageBtn(ne), fontSize = 13.sp)
                 }
+                Text(
+                    text = AppStrings.appVersionLabel(ne, BuildConfig.VERSION_NAME),
+                    fontSize = 11.5.sp,
+                    color = TextSecondary
+                )
             }
         }
     }

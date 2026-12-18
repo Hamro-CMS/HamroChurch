@@ -30,6 +30,7 @@ import com.hamrochurch.remote.network.MobileAppUpdateState
 import com.hamrochurch.remote.network.MobileAppUpdater
 import com.hamrochurch.remote.network.MobilePrivacySettings
 import com.hamrochurch.remote.network.MobileRuntimeTracker
+import com.hamrochurch.remote.network.MobileTelemetrySyncState
 import com.hamrochurch.remote.network.MobileUpdatePhase
 import com.hamrochurch.remote.network.PromotionClient
 import com.hamrochurch.remote.security.LanSecurityValidator
@@ -116,7 +117,9 @@ data class RemoteUiState(
 
     // Zero-PII Mobile App Runtime Tracking & Privacy
     val privacy: MobilePrivacySettings = MobilePrivacySettings(consent = null, anonymousDeviceId = ""),
+    val telemetrySync: MobileTelemetrySyncState = MobileTelemetrySyncState(),
     val privacyDialogOpen: Boolean = false,
+    val syncingAnalyticsNow: Boolean = false,
     val deletingAnalyticsData: Boolean = false,
     val analyticsStatusNote: String? = null
 )
@@ -141,7 +144,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             volumeNavEnabled = profileStore.isVolumeNavEnabled(),
             keepScreenAwake = profileStore.isKeepScreenAwake(),
             savedProfiles = profileStore.getProfiles(),
-            privacy = runtimeTracker.readPrivacySettings()
+            privacy = runtimeTracker.readPrivacySettings(),
+            telemetrySync = runtimeTracker.syncState.value
         )
     )
     val uiState: StateFlow<RemoteUiState> = _uiState.asStateFlow()
@@ -190,6 +194,22 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             runtimeTracker.privacySettings.collect { settings ->
                 _uiState.update { it.copy(privacy = settings) }
+            }
+        }
+        viewModelScope.launch {
+            runtimeTracker.syncState.collect { sync ->
+                _uiState.update { it.copy(telemetrySync = sync) }
+            }
+        }
+
+        // Allow mobile runtime tracker to relay Zero-PII heartbeats via connected PC when phone is on offline LAN
+        runtimeTracker.setPcRelayFallback { payload ->
+            if (_uiState.value.connectionStatus != ConnectionStatus.CONNECTED) {
+                false
+            } else {
+                client.sendAction("mobile_telemetry_heartbeat", payload, timeoutMs = 4500L)
+                    .map { it.optBoolean("ok", false) }
+                    .getOrDefault(false)
             }
         }
 
@@ -366,6 +386,27 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closePrivacyDialog() {
         _uiState.update { it.copy(privacyDialogOpen = false, analyticsStatusNote = null) }
+    }
+
+    fun syncAnalyticsNow() {
+        if (_uiState.value.syncingAnalyticsNow) return
+        if (_uiState.value.privacy.consent != true) return
+        _uiState.update { it.copy(syncingAnalyticsNow = true, analyticsStatusNote = null) }
+        viewModelScope.launch {
+            val ok = runtimeTracker.syncNow()
+            val ne = _uiState.value.nepaliLanguage
+            val note = if (ok) {
+                if (ne) "अज्ञात स्थिति सफलतापूर्वक सिङ्क भयो (Live)।" else "Anonymous runtime status synced live."
+            } else {
+                if (ne) "अहिले इन्टरनेट वा अनलाइन PC सँग जडान हुन सकेन।" else "Could not reach server right now (offline)."
+            }
+            _uiState.update {
+                it.copy(
+                    syncingAnalyticsNow = false,
+                    analyticsStatusNote = note
+                )
+            }
+        }
     }
 
     fun deleteAnalyticsServerData() {
@@ -646,6 +687,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             if (version.isNotBlank()) {
                 checkForAppUpdate(version)
             }
+
+            // If phone had no direct internet on launch, retry heartbeat via PC LAN relay now that we're connected
+            runtimeTracker.nudgeSyncIfNeeded()
 
             // Preload initial Hymn list & Bible books so tab switching is instant
             loadHymns()
@@ -1392,6 +1436,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        runtimeTracker.setPcRelayFallback(null)
         client.disconnect()
     }
 }

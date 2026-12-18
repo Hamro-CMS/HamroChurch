@@ -224,6 +224,8 @@ private fun HamroRemoteRoot(
     if (state.privacyDialogOpen) {
         PrivacySettingsDialog(
             privacy = state.privacy,
+            syncState = state.telemetrySync,
+            syncingNow = state.syncingAnalyticsNow,
             deleting = state.deletingAnalyticsData,
             statusNote = state.analyticsStatusNote,
             nepaliLanguage = ne,
@@ -234,6 +236,7 @@ private fun HamroRemoteRoot(
                     if (ne) "अज्ञात डिभाइस ID कपी गरियो।" else "Anonymous Device ID copied."
                 )
             },
+            onSyncNow = viewModel::syncAnalyticsNow,
             onDeleteServerLogs = viewModel::deleteAnalyticsServerData,
             onDismiss = viewModel::closePrivacyDialog
         )

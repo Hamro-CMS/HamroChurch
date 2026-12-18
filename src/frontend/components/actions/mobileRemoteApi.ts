@@ -397,6 +397,38 @@ export function mobilePromotionEvent(data: { id?: number; campaignKey?: string; 
     return { ok: true }
 }
 
+export async function mobileTelemetryHeartbeat(data: {
+    anonymous_device_id?: string
+    os_platform?: "Android" | "iOS"
+    arch?: string
+    app_version?: string
+    session_id?: string
+    session_started_at?: string
+    session_duration?: number
+    event?: "start" | "heartbeat" | "stop"
+}) {
+    if (!data?.anonymous_device_id || !data?.session_id || !data?.app_version || !data?.event) {
+        return { ok: false }
+    }
+
+    const ok = await requestMain(
+        Main.RELAY_MOBILE_HEARTBEAT,
+        {
+            anonymous_device_id: String(data.anonymous_device_id),
+            os_platform: data.os_platform === "iOS" ? "iOS" : "Android",
+            arch: String(data.arch || "arm64"),
+            app_version: String(data.app_version),
+            session_id: String(data.session_id),
+            session_started_at: String(data.session_started_at || ""),
+            session_duration: Number(data.session_duration || 2),
+            event: data.event
+        },
+        undefined,
+        7000
+    )
+    return { ok: ok === true }
+}
+
 export async function mobileNextSlide() {
     if (get(outLocked)) return getMobileLiveState()
 
