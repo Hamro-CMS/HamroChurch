@@ -120,6 +120,7 @@ class MobileRuntimeTrackerTest {
         assertEquals("x64", MobileHeartbeatClient.normalizeAndroidArch(arrayOf("x86_64")))
         assertEquals("x86", MobileHeartbeatClient.normalizeAndroidArch(arrayOf("x86")))
         assertEquals("arm64", MobileHeartbeatClient.normalizeAndroidArch(emptyArray()))
+        assertEquals(60_000L, MobileHeartbeatClient.FOREGROUND_TRANSITION_GRACE_MS)
     }
 
     @Test

@@ -176,7 +176,9 @@ class MobileHeartbeatClient(
         const val HEARTBEAT_TIMEOUT_MS = 8_000L
         const val STOP_TIMEOUT_MS = 2_500L
         const val DELETE_TIMEOUT_MS = 10_000L
-        const val FOREGROUND_TRANSITION_GRACE_MS = 750L
+        // Keep session live across brief app switches (e.g. checking browser/dashboard,
+        // messages, or QR scanner) before emitting "stop" and halting timers after 60s.
+        const val FOREGROUND_TRANSITION_GRACE_MS = 60_000L
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val UUID_V4_REGEX = Regex(
